@@ -310,17 +310,22 @@ export function poseSwimmer(mesh, mode, t, phase, dt = 0.016, bend = null) {
     b2.rotation.x = THREE.MathUtils.lerp(b2.rotation.x, Math.cos(w * 0.8 - 0.7) * bend.x * 0.85 * k, lerpK);
     b3.rotation.x = THREE.MathUtils.lerp(b3.rotation.x, Math.cos(w * 0.8 - 1.4) * bend.x * 0.95 * k, lerpK);
   } else if (mode === 'float' && bend) {
-    // Limp curled dead-fish posture gently flexing with ocean swell
-    const k = mola ? 0.45 : 1.0;
-    const sway = Math.sin(t * 1.7 + phase) * 0.08 * k;
-    const lerpK = Math.min(1, dt * 4.0);
-    b0.rotation.y = THREE.MathUtils.lerp(b0.rotation.y, 0, lerpK);
-    b1.rotation.y = THREE.MathUtils.lerp(b1.rotation.y, (bend.dir * 0.28 + sway) * k, lerpK);
-    b2.rotation.y = THREE.MathUtils.lerp(b2.rotation.y, (bend.dir * 0.42 + sway * 1.3) * k, lerpK);
-    b3.rotation.y = THREE.MathUtils.lerp(b3.rotation.y, (bend.dir * 0.48 + sway * 1.6) * k, lerpK);
-    b1.rotation.x = THREE.MathUtils.lerp(b1.rotation.x, 0, lerpK);
-    b2.rotation.x = THREE.MathUtils.lerp(b2.rotation.x, 0, lerpK);
-    b3.rotation.x = THREE.MathUtils.lerp(b3.rotation.x, 0, lerpK);
+    // Relaxed dead-fish posture: tail ALWAYS droops DOWN into the water!
+    // In Three.js XYZ order with yaw (Y) and side roll φ (Z ≈ ±π/2):
+    // worldY of a tail bent by bone rotation.y = θ is -sin(θ) * sin(φ),
+    // so matching sign(θ) to sign(sin(φ)) always bends the tail downward.
+    const k = mola ? 0.5 : 1.0;
+    const droopSign = bend.floatSign ?? (Math.sin(mesh.rotation.z) >= 0 ? 1 : -1);
+    const sway = Math.sin(t * 1.6 + phase) * 0.05 * k;
+    const lerpK = Math.min(1, dt * 4.5);
+    b0.rotation.y = THREE.MathUtils.lerp(b0.rotation.y, 0.06 * droopSign * k, lerpK);
+    b1.rotation.y = THREE.MathUtils.lerp(b1.rotation.y, (0.24 * droopSign + sway) * k, lerpK);
+    b2.rotation.y = THREE.MathUtils.lerp(b2.rotation.y, (0.38 * droopSign + sway * 1.3) * k, lerpK);
+    b3.rotation.y = THREE.MathUtils.lerp(b3.rotation.y, (0.48 * droopSign + sway * 1.6) * k, lerpK);
+    b0.rotation.x = THREE.MathUtils.lerp(b0.rotation.x, 0, lerpK);
+    b1.rotation.x = THREE.MathUtils.lerp(b1.rotation.x, sway * 0.6, lerpK);
+    b2.rotation.x = THREE.MathUtils.lerp(b2.rotation.x, sway * 0.9, lerpK);
+    b3.rotation.x = THREE.MathUtils.lerp(b3.rotation.x, sway * 1.1, lerpK);
   }
 }
 

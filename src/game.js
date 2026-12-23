@@ -1719,6 +1719,7 @@ function updateFish(dt) {
         }
         f.floatPhase = Math.random() * Math.PI * 2;
         f.floatRoll = (Math.random() < 0.5 ? 1 : -1) * (Math.PI * 0.52 + (Math.random() - 0.5) * 0.45);
+        if (f.bend) f.bend.floatSign = Math.sin(f.floatRoll) >= 0 ? 1 : -1;
         f.vel.y = 0;
         if (f.pos.y < SEA_Y - 0.2) f.pos.y = SEA_Y - 0.2;
       }
