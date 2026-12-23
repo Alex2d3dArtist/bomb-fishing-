@@ -605,22 +605,35 @@ function createBombMesh(packs, fuseLen, isBurning = false) {
     bind(g,radius,height,count);
   }
 
-  // Western-style long curved fuse rope (built relative to baseY so shrinking keeps it attached!)
+  // Western-style fuse rope: longer fuse = genuinely longer winding/coiled wire (NOT a scaled-up stub!)
   const baseY = packs === 0 ? 0.06 : 0.28 + packs * 0.016;
   const minFuse = Math.min(...DEV_CONFIG.fuseOptions);
   const maxFuse = Math.max(...DEV_CONFIG.fuseOptions);
-  const fuseT = maxFuse > minFuse ? (fuseLen - minFuse) / (maxFuse - minFuse) : 0.5;
-  const fuseScale = THREE.MathUtils.clamp(0.28 + fuseT * 1.15, 0.22, 1.6);
-  const curve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 0, 0),
-    new THREE.Vector3(0.08 * fuseScale, 0.14 * fuseScale, 0.05),
-    new THREE.Vector3(-0.07 * fuseScale, 0.26 * fuseScale, -0.04),
-    new THREE.Vector3(0.11 * fuseScale, 0.36 * fuseScale, 0.08),
-  ]);
+  const fuseT = maxFuse > minFuse ? THREE.MathUtils.clamp((fuseLen - minFuse) / (maxFuse - minFuse), 0, 1) : 0.5;
+  const pts = [new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.015, 0.07, 0.01)];
+  const totalLen = 0.14 + fuseLen * 0.088; // ~0.23m for 1s up to ~0.93m for 9s!
+  const steps = Math.max(6, Math.round(6 + fuseLen * 2.2));
+  let curY = 0.07;
+  for (let i = 1; i <= steps; i++) {
+    const u = i / steps;
+    // Start compactly rising, then wind outward in natural floppy cowboy coils
+    const coils = 0.35 + fuseT * 2.9;
+    const theta = u * coils * Math.PI * 2;
+    const r = (0.025 + Math.sin(Math.min(1, u * 1.4) * Math.PI * 0.5) * (0.06 + fuseT * 0.11)) * (0.75 + 0.35 * Math.sin(u * 9.0));
+    curY += (totalLen / steps) * (0.34 - 0.16 * u) * (fuseT > 0.35 ? 0.85 : 1.0);
+    // Keep overall height reasonable while extra wire coils around sideways
+    const droop = u > 0.65 && fuseT > 0.45 ? -(u - 0.65) * 0.14 * fuseT : 0;
+    pts.push(new THREE.Vector3(
+      Math.cos(theta) * r + u * 0.05,
+      Math.min(0.42, curY) + droop,
+      Math.sin(theta) * r
+    ));
+  }
+  const curve = new THREE.CatmullRomCurve3(pts);
   const ropePivot = new THREE.Group();
   ropePivot.name = 'fuseRope';
   ropePivot.position.set(0, baseY, 0);
-  const tubularSegs = 48;
+  const tubularSegs = Math.max(24, Math.round(28 + fuseLen * 11));
   const radialSegs = 10;
   const ropeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.013, radialSegs, false);
   const rope = new THREE.Mesh(ropeGeo, twine);
