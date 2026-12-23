@@ -1906,9 +1906,53 @@ function updateBoatPhysics(dt) {
   boatGroup.rotation.x = Math.cos(waveTime * 0.85) * 0.012 + THREE.MathUtils.clamp(boatPhys.pitch, -0.38, 0.38);
 }
 
+// Invisible boat hull collider so dead fish, shark & eggs bounce off and never clip into the ship!
+function bounceOffBoatHull(pos, vel, radius = 0.6, horizontalOnly = false) {
+  if (!state.boatAlive) return;
+  const minX = -BOAT_HALF_W - radius;
+  const maxX = BOAT_HALF_W + radius;
+  const minZ = -BOAT_HALF_L - 1.35 - radius; // Covers pointed bow
+  const maxZ = BOAT_HALF_L + radius;
+  const minY = DECK_Y - 1.35 - radius * 0.45;
+  const maxY = horizontalOnly ? DECK_Y + 2.0 : DECK_Y - 0.05;
+
+  if (pos.x <= minX || pos.x >= maxX || pos.z <= minZ || pos.z >= maxZ) return;
+  if (pos.y <= minY || pos.y >= maxY) return;
+
+  const dL = pos.x - minX;
+  const dR = maxX - pos.x;
+  const dF = pos.z - minZ;
+  const dB = maxZ - pos.z;
+  const dBot = horizontalOnly ? Infinity : pos.y - minY;
+
+  const m = Math.min(dL, dR, dF, dB, dBot);
+  const bounce = 0.55;
+  if (m === dL) {
+    pos.x = minX;
+    if (vel.x > 0) vel.x = -vel.x * bounce;
+    vel.x -= 0.25;
+  } else if (m === dR) {
+    pos.x = maxX;
+    if (vel.x < 0) vel.x = -vel.x * bounce;
+    vel.x += 0.25;
+  } else if (m === dF) {
+    pos.z = minZ;
+    if (vel.z > 0) vel.z = -vel.z * bounce;
+    vel.z -= 0.25;
+  } else if (m === dB) {
+    pos.z = maxZ;
+    if (vel.z < 0) vel.z = -vel.z * bounce;
+    vel.z += 0.25;
+  } else {
+    pos.y = minY;
+    if (vel.y > 0) vel.y = -vel.y * bounce;
+  }
+}
+
 function updateFish(dt) {
   for (const f of fishes) {
     if (f.ragdoll) {
+      const hullPad = f.species === 'sunfish' ? 1.55 : f.species === 'tuna' ? 0.95 : 0.55;
       if (f.floating) {
         // Bob visibly on the sea surface (belly-up / tilted sideways) so players see tons of dead fish!
         const bob = Math.sin(waveTime * 2.1 + f.floatPhase) * 0.09;
@@ -1917,6 +1961,7 @@ function updateFish(dt) {
         f.pos.z += f.vel.z * dt;
         f.vel.x *= Math.pow(0.28, dt);
         f.vel.z *= Math.pow(0.28, dt);
+        bounceOffBoatHull(f.pos, f.vel, hullPad, true);
         f.mesh.rotation.z = THREE.MathUtils.lerp(f.mesh.rotation.z, f.floatRoll, Math.min(1, 3.0 * dt));
         f.mesh.rotation.x = THREE.MathUtils.lerp(f.mesh.rotation.x, Math.sin(waveTime * 1.4 + f.floatPhase) * 0.08, Math.min(1, 3.0 * dt));
         f.mesh.position.copy(f.pos);
@@ -1930,6 +1975,11 @@ function updateFish(dt) {
       f.mesh.rotation.y += f.angVel.y * dt;
       f.mesh.rotation.z += f.angVel.z * dt;
       poseSwimmer(f.mesh, 'blast', waveTime, f.phase, dt, f.bend);
+
+      // Bounce off invisible underside & sides of the boat hull!
+      if (f.pos.y < DECK_Y - 0.05) {
+        bounceOffBoatHull(f.pos, f.vel, hullPad, false);
+      }
 
       // Chance to land & pile up inside the boat!
       if (
@@ -2032,6 +2082,7 @@ function updateShark(dt) {
       shark.pos.z += shark.vel.z * dt;
       shark.vel.x *= Math.pow(0.32, dt);
       shark.vel.z *= Math.pow(0.32, dt);
+      bounceOffBoatHull(shark.pos, shark.vel, 2.2, true);
       shark.mesh.rotation.z = THREE.MathUtils.lerp(shark.mesh.rotation.z, shark.floatRoll, Math.min(1, 2.5 * dt));
       shark.mesh.rotation.x = THREE.MathUtils.lerp(shark.mesh.rotation.x, Math.sin(waveTime * 1.1) * 0.06, Math.min(1, 2.5 * dt));
       shark.mesh.position.copy(shark.pos);
@@ -2040,6 +2091,7 @@ function updateShark(dt) {
     }
     shark.vel.y -= 18 * dt;
     shark.pos.addScaledVector(shark.vel, dt);
+    bounceOffBoatHull(shark.pos, shark.vel, 2.0, false);
     shark.mesh.position.copy(shark.pos);
     shark.mesh.rotation.x += shark.angVel.x * dt;
     shark.mesh.rotation.y += shark.angVel.y * dt;
@@ -2410,6 +2462,7 @@ function updateEffects(dt) {
       e.mesh.position.z += e.vel.z * dt;
       e.vel.x *= Math.pow(0.3, dt);
       e.vel.z *= Math.pow(0.3, dt);
+      bounceOffBoatHull(e.mesh.position, e.vel, 1.0, true);
       e.mesh.rotation.z = THREE.MathUtils.lerp(e.mesh.rotation.z, 0.35 + Math.sin(waveTime * 1.2 + (e.floatPhase || 0)) * 0.1, Math.min(1, 2.5 * dt));
       continue;
     }
