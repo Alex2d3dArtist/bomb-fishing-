@@ -188,20 +188,74 @@ class SoundEngine {
 
   playSplash(intensity = 0.6) {
     if (!this.ctx || !this.noiseBuffer) return;
-    const now = this.ctx.currentTime;
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    this.note(now,355,78,.18,.21); this.rush(now+.04,2300,920,.54,.21);
-    filter.frequency.setValueAtTime(1100 + intensity * 1200, now);
-    filter.frequency.exponentialRampToValueAtTime(220, now + 0.45);
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.18 + intensity * 0.2, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-    src.connect(filter).connect(gain).connect(this.fx);
-    src.start(now);
-    src.stop(now + 0.52);
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const lvl = Math.max(0.12, Math.min(1.0, intensity));
+    const jitter = 0.85 + Math.random() * 0.34;
+    const offset = Math.random() * Math.max(0, this.noiseBuffer.duration - 0.7);
+
+    // 1. Real water cavity "plop" (short upward chirp, like a bubble closing in water)
+    const plopOsc = ctx.createOscillator();
+    const plopGain = ctx.createGain();
+    const baseF = (170 + (1 - lvl) * 140) * jitter;
+    plopOsc.type = 'sine';
+    plopOsc.frequency.setValueAtTime(baseF, now);
+    plopOsc.frequency.exponentialRampToValueAtTime(baseF * 2.15, now + 0.055 + lvl * 0.03);
+    plopGain.gain.setValueAtTime(0.0001, now);
+    plopGain.gain.linearRampToValueAtTime(0.075 * lvl + 0.02, now + 0.008);
+    plopGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08 + lvl * 0.05);
+    plopOsc.connect(plopGain).connect(this.fx);
+    plopOsc.start(now);
+    plopOsc.stop(now + 0.16);
+
+    // 2. Crisp water-surface slap transient (mid-high bandpass noise burst)
+    const slapSrc = ctx.createBufferSource();
+    slapSrc.buffer = this.noiseBuffer;
+    const slapBP = ctx.createBiquadFilter();
+    slapBP.type = 'bandpass';
+    slapBP.frequency.setValueAtTime((950 + lvl * 600) * jitter, now);
+    slapBP.frequency.exponentialRampToValueAtTime(420 * jitter, now + 0.11 + lvl * 0.08);
+    slapBP.Q.value = 1.15;
+    const slapGain = ctx.createGain();
+    slapGain.gain.setValueAtTime(0.0001, now);
+    slapGain.gain.linearRampToValueAtTime(0.11 * lvl + 0.03, now + 0.007);
+    slapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13 + lvl * 0.14);
+    slapSrc.connect(slapBP).connect(slapGain).connect(this.fx);
+    slapSrc.start(now, offset, 0.35);
+
+    // 3. Soft spray / foam fizz tail (filtered noise, scales gently with splash size)
+    const tailDur = 0.22 + lvl * 0.38;
+    const tailSrc = ctx.createBufferSource();
+    tailSrc.buffer = this.noiseBuffer;
+    const tailBP = ctx.createBiquadFilter();
+    tailBP.type = 'bandpass';
+    tailBP.frequency.setValueAtTime((2400 - lvl * 700) * jitter, now + 0.02);
+    tailBP.frequency.exponentialRampToValueAtTime(680, now + tailDur);
+    tailBP.Q.value = 0.65;
+    const tailGain = ctx.createGain();
+    tailGain.gain.setValueAtTime(0.0001, now);
+    tailGain.gain.linearRampToValueAtTime(0.055 * lvl + 0.012, now + 0.03);
+    tailGain.gain.exponentialRampToValueAtTime(0.0001, now + tailDur);
+    tailSrc.connect(tailBP).connect(tailGain).connect(this.fx);
+    tailSrc.start(now, (offset + 0.4) % (this.noiseBuffer.duration - 0.7), tailDur + 0.05);
+
+    // 4. Tiny secondary droplet blips for authentic bubbly water texture
+    const drops = lvl > 0.5 ? 3 : 1;
+    for (let i = 0; i < drops; i++) {
+      const dt = 0.05 + i * 0.055 + Math.random() * 0.04;
+      const dOsc = ctx.createOscillator();
+      const dGain = ctx.createGain();
+      const df = (420 + Math.random() * 520) * (1 - lvl * 0.2);
+      dOsc.type = 'sine';
+      dOsc.frequency.setValueAtTime(df, now + dt);
+      dOsc.frequency.exponentialRampToValueAtTime(df * 1.65, now + dt + 0.035);
+      dGain.gain.setValueAtTime(0.0001, now + dt);
+      dGain.gain.linearRampToValueAtTime(0.022 * lvl + 0.006, now + dt + 0.005);
+      dGain.gain.exponentialRampToValueAtTime(0.0001, now + dt + 0.045);
+      dOsc.connect(dGain).connect(this.fx);
+      dOsc.start(now + dt);
+      dOsc.stop(now + dt + 0.055);
+    }
   }
 
   playExplosion(packs = 1) {

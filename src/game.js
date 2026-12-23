@@ -620,10 +620,22 @@ function createBombMesh(packs, fuseLen, isBurning = false) {
   const ropePivot = new THREE.Group();
   ropePivot.name = 'fuseRope';
   ropePivot.position.set(0, baseY, 0);
-  const rope = new THREE.Mesh(new THREE.TubeGeometry(curve, 36, 0.013, 10, false), twine);
-  const endCap = new THREE.Mesh(new THREE.SphereGeometry(.013,10,8),twine);
-  endCap.position.copy(curve.getPoint(1));
-  ropePivot.add(rope,endCap);
+  const tubularSegs = 48;
+  const radialSegs = 10;
+  const ropeGeo = new THREE.TubeGeometry(curve, tubularSegs, 0.013, radialSegs, false);
+  const rope = new THREE.Mesh(ropeGeo, twine);
+  rope.name = 'fuseMesh';
+  const endCap = new THREE.Mesh(new THREE.SphereGeometry(0.014, 10, 8), twine);
+  endCap.position.copy(curve.getPointAt(1));
+  endCap.name = 'fuseCap';
+  const charTip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.016, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0x221a14 })
+  );
+  charTip.position.copy(curve.getPointAt(1));
+  charTip.visible = isBurning;
+  charTip.name = 'fuseChar';
+  ropePivot.add(rope, endCap, charTip);
   g.add(ropePivot);
 
   // Dramatic burning spark assembly (white core + orange halo + flare cross + tiny flicker light)
@@ -645,11 +657,14 @@ function createBombMesh(packs, fuseLen, isBurning = false) {
   flare4.rotation.set(Math.PI / 4, 0, Math.PI / 4);
   spark.add(core, halo, flare1, flare2, flare3, flare4);
 
-  const tip = curve.getPoint(1);
+  const tip = curve.getPointAt(1);
   spark.position.set(tip.x, baseY + tip.y, tip.z);
   spark.visible = isBurning;
   g.add(spark);
   g.userData.fuseBaseY = baseY;
+  g.userData.fuseCurve = curve;
+  g.userData.fuseTubularSegs = tubularSegs;
+  g.userData.fuseRadialSegs = radialSegs;
   g.userData.fuseTip = tip.clone();
 
   return g;
@@ -768,6 +783,7 @@ function createShark() {
   shark.angVel.set(0, 0, 0);
   shark.alive = true;
   shark.ragdoll = false;
+  shark.floating = false;
   shark.state = 'patrol';
   shark.stateTimer = 15;
   shark.orbitAngle = 0;
@@ -891,25 +907,56 @@ function showToast(msg, duration = 2.6) {
 
 function showLootPopup(lootBySpecies, lootEggs, lootShark, lootTotal, isEmpty) {
   const parts = [];
+  let totalFish = 0;
   Object.entries(SPECIES_CONFIG).forEach(([species, cfg]) => {
     const qty = lootBySpecies[species] || 0;
-    if (qty > 0) parts.push(`${cfg.name} ×${qty}`);
+    if (qty > 0) {
+      parts.push(`${cfg.name} ×${qty}`);
+      totalFish += qty;
+    }
   });
   lootEggs.forEach((name) => parts.push(`${name} ×1`));
   if (lootShark) parts.push('大白鯊 ×1');
 
+  let rank = '';
+  let cls = '';
   if (parts.length === 0) {
-    lootPopupEl.className = 'loot-empty';
+    cls = 'loot-empty';
+    rank = isEmpty ? '空引信' : '空爆';
     lootPopupEl.innerHTML = `<div class="loot-items">${isEmpty ? '空引信放煙火…' : '炸了個寂寞…'}</div><div class="loot-total">$0</div>`;
   } else {
-    lootPopupEl.className = '';
-    lootPopupEl.innerHTML = `<div class="loot-items">${parts.join(' · ')}</div><div class="loot-total">+$${lootTotal}</div>`;
+    if (lootShark || totalFish >= 22 || lootTotal >= 900) {
+      rank = lootShark ? '🦈 獵鯊傳奇！' : '👑 傳奇炸魚王！';
+      cls = 'loot-legendary';
+    } else if (totalFish >= 12 || lootTotal >= 300) {
+      rank = '🔥 大豐收！';
+    } else if (totalFish >= 5) {
+      rank = '💥 漂亮一發！';
+    } else {
+      rank = '小試身手';
+    }
+    lootPopupEl.innerHTML = `<div class="loot-rank">${rank}</div><div class="loot-items">${parts.join(' · ')}</div><div class="loot-total">+$${lootTotal}</div>`;
   }
+  lootPopupEl.className = cls;
   // Restart pop animation cleanly
   lootPopupEl.style.animation = 'none';
   void lootPopupEl.offsetWidth;
   lootPopupEl.style.animation = '';
   state.lootTimer = 4.6;
+}
+
+function spookFishNear(origin, radius, duration = 2.2) {
+  for (const f of fishes) {
+    if (!f.alive || f.ragdoll) continue;
+    const d = f.pos.distanceTo(origin);
+    if (d < radius) {
+      f.spookTimer = Math.max(f.spookTimer || 0, duration * (1 - d / (radius * 1.3)));
+      const away = f.pos.clone().sub(origin);
+      away.y *= 0.25;
+      if (away.lengthSq() < 0.01) away.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+      f.spookDir = away.normalize();
+    }
+  }
 }
 
 function flashScreen(opacity = 0.85) {
@@ -1561,6 +1608,67 @@ function triggerExplosion(pos, packs, heldInHand = false) {
   // Show unboxing loot popup for this blast!
   showLootPopup(lootBySpecies, lootEggs, lootShark, lootTotal, isEmpty);
 
+  // BIG CATCH bonus juice: extra slow-mo, bigger FOV punch & golden ring!
+  const catchCount = Object.values(lootBySpecies).reduce((a, b) => a + b, 0);
+  if (!isEmpty && (catchCount >= 12 || lootShark)) {
+    state.slowmoTimer = Math.max(state.slowmoTimer, DEV_CONFIG.slowmoDuration + 1.2);
+    state.fovPunch = Math.min(24, state.fovPunch + 6);
+    const goldRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.86, 1.0, 72),
+      new THREE.MeshBasicMaterial({ color: 0xffd43b, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+    );
+    goldRing.rotation.x = -Math.PI / 2;
+    goldRing.position.set(pos.x, SEA_Y + 0.34, pos.z);
+    scene.add(goldRing);
+    shockRings.push({ mesh: goldRing, life: 1.9, maxLife: 1.9, expand: 22 + packs * 1.6 });
+  }
+
+  // Push already-floating dead fish outward with the shockwave!
+  if (!isEmpty) {
+    for (const f of fishes) {
+      if (!f.floating) continue;
+      const toF = f.pos.clone().sub(pos);
+      toF.y = 0;
+      const d = toF.length();
+      if (d > 0.1 && d < radius * 1.9) {
+        const push = (1 - d / (radius * 1.9)) * (6 + packs * 0.9);
+        f.vel.addScaledVector(toF.normalize(), push);
+      }
+    }
+  }
+
+  // CHAIN-REACTION! Nearby bombs on table/deck/air/water ignite and go off in rapid domino sequence!
+  if (!isEmpty) {
+    const chainRadius = Math.max(4.5, radius * 1.15);
+    let chained = 0;
+    for (const other of activeBombs) {
+      const wp = new THREE.Vector3();
+      other.mesh.getWorldPosition(wp);
+      if (wp.distanceTo(pos) <= chainRadius) {
+        other.lit = true;
+        other.fuseLeft = Math.min(other.fuseLeft, 0.22 + chained * 0.18 + Math.random() * 0.12);
+        other.lastTick = 1;
+        if (other.state === 'table' || other.state === 'deck') {
+          if (other.mesh.parent) other.mesh.parent.remove(other.mesh);
+          other.mesh.position.copy(wp);
+          scene.add(other.mesh);
+          other.pos.copy(wp);
+          other.state = 'air';
+          const hop = wp.clone().sub(pos);
+          hop.y = 0;
+          if (hop.lengthSq() < 0.01) hop.set(Math.random() - 0.5, 0, Math.random() - 0.5);
+          hop.normalize();
+          other.vel.set(hop.x * (4 + Math.random() * 4), 5 + Math.random() * 4, hop.z * (4 + Math.random() * 4));
+          other.angVel.set(Math.random() * 10, Math.random() * 10, Math.random() * 10);
+        }
+        chained++;
+      }
+    }
+    if (chained > 0) {
+      showToast(`💥 連環引爆 ×${chained}！快跑！`, 2.6);
+    }
+  }
+
   // Self-destruct / Boat shatter checks
   if (heldInHand && !isEmpty) {
     spawnPlayerRagdoll(player.pos.clone(), new THREE.Vector3((Math.random() - 0.5) * 6, 26, (Math.random() - 0.5) * 6));
@@ -1764,8 +1872,18 @@ function updateFish(dt) {
     if (f.pos.y > cfg.depthMax) f.vel.y -= 6 * dt;
     if (f.pos.y < cfg.depthMin) f.vel.y += 6 * dt;
 
-    f.vel.normalize().multiplyScalar(cfg.speed);
-    f.vel.y=THREE.MathUtils.clamp(f.vel.y,-cfg.speed*.28,cfg.speed*.28);
+    // Panicked burst away when a bomb splashes nearby!
+    let speedMul = 1.0;
+    let tailRate = 8 / cfg.scale;
+    if (f.spookTimer > 0) {
+      f.spookTimer -= dt;
+      speedMul = 2.45;
+      tailRate *= 2.3;
+      if (f.spookDir) f.vel.addScaledVector(f.spookDir, 18 * dt);
+    }
+
+    f.vel.normalize().multiplyScalar(cfg.speed * speedMul);
+    f.vel.y=THREE.MathUtils.clamp(f.vel.y,-cfg.speed*.28*speedMul,cfg.speed*.28*speedMul);
     f.pos.addScaledVector(f.vel, dt);
     if(f.pos.y>cfg.depthMax||f.pos.y<cfg.depthMin){
       f.pos.y=THREE.MathUtils.clamp(f.pos.y,cfg.depthMin,cfg.depthMax);
@@ -1773,13 +1891,27 @@ function updateFish(dt) {
     }
     f.mesh.position.copy(f.pos);
     f.mesh.lookAt(f.pos.clone().add(f.vel));
-    poseSwimmer(f.mesh, 'swim', waveTime * 8 / cfg.scale, f.phase, dt);
+    poseSwimmer(f.mesh, 'swim', waveTime * tailRate, f.phase, dt);
   }
 }
 
 function updateShark(dt) {
   if (!shark.mesh) return;
   if (shark.ragdoll) {
+    if (shark.floating) {
+      // Massive Great White trophy bobs belly-up on the sea surface!
+      const bob = Math.sin(waveTime * 1.4) * 0.14;
+      shark.pos.y = THREE.MathUtils.lerp(shark.pos.y, SEA_Y + 0.12 + bob, Math.min(1, 3.0 * dt));
+      shark.pos.x += shark.vel.x * dt;
+      shark.pos.z += shark.vel.z * dt;
+      shark.vel.x *= Math.pow(0.32, dt);
+      shark.vel.z *= Math.pow(0.32, dt);
+      shark.mesh.rotation.z = THREE.MathUtils.lerp(shark.mesh.rotation.z, shark.floatRoll, Math.min(1, 2.5 * dt));
+      shark.mesh.rotation.x = THREE.MathUtils.lerp(shark.mesh.rotation.x, Math.sin(waveTime * 1.1) * 0.06, Math.min(1, 2.5 * dt));
+      shark.mesh.position.copy(shark.pos);
+      poseSwimmer(shark.mesh, 'float', waveTime, 0, dt, shark.bend);
+      return;
+    }
     shark.vel.y -= 18 * dt;
     shark.pos.addScaledVector(shark.vel, dt);
     shark.mesh.position.copy(shark.pos);
@@ -1787,6 +1919,14 @@ function updateShark(dt) {
     shark.mesh.rotation.y += shark.angVel.y * dt;
     shark.mesh.rotation.z += shark.angVel.z * dt;
     poseSwimmer(shark.mesh, 'blast', waveTime, 0, dt, shark.bend);
+    if (shark.pos.y <= SEA_Y + 0.1 && shark.vel.y <= 0.8) {
+      shark.floating = true;
+      shark.floatRoll = (Math.random() < 0.5 ? 1 : -1) * Math.PI * 0.54;
+      if (shark.bend) shark.bend.floatSign = Math.sin(shark.floatRoll) >= 0 ? 1 : -1;
+      shark.vel.y = 0;
+      bursts.push(burst(scene, new THREE.Vector3(shark.pos.x, SEA_Y, shark.pos.z), 3, true));
+      sound.playSplash(1.0);
+    }
     return;
   }
 
@@ -1890,23 +2030,44 @@ function emitFuseSparks(worldPos, count = 3, spread = 2.4) {
   }
 }
 
+const fuseSmokeGeo = new THREE.SphereGeometry(0.036, 6, 5);
+const fuseSmokeMat = new THREE.MeshBasicMaterial({ color: 0xcbd2d6, transparent: true, opacity: 0.36, depthWrite: false });
+
 function updateFuseVisuals(bombMesh, fuseLeft, fuseTotal, isUnderwater = false) {
   if (!bombMesh) return;
-  const ratio = Math.max(0.04, fuseLeft / fuseTotal);
+  const ratio = THREE.MathUtils.clamp(fuseLeft / fuseTotal, 0, 1);
+  const curve = bombMesh.userData.fuseCurve;
+  const tubularSegs = bombMesh.userData.fuseTubularSegs ?? 48;
+  const radialSegs = bombMesh.userData.fuseRadialSegs ?? 10;
+  const baseY = bombMesh.userData.fuseBaseY ?? 0.3;
+
+  // Actually shorten the TubeGeometry along the curve (no squishing/scaling!)
   const rope = bombMesh.getObjectByName('fuseRope');
   if (rope) {
-    rope.scale.setScalar(ratio);
+    rope.scale.setScalar(1);
+    const fuseMesh = rope.getObjectByName('fuseMesh');
+    if (fuseMesh && fuseMesh.geometry) {
+      const visibleSegs = Math.max(0, Math.round(ratio * tubularSegs));
+      fuseMesh.geometry.setDrawRange(0, visibleSegs * radialSegs * 6);
+    }
+    const endCap = rope.getObjectByName('fuseCap');
+    if (endCap) endCap.visible = false;
+    const charTip = rope.getObjectByName('fuseChar');
+    if (charTip && curve) {
+      charTip.visible = ratio > 0.01;
+      charTip.position.copy(curve.getPointAt(ratio));
+    }
   }
+
   const spark = bombMesh.getObjectByName('spark');
   if (spark) {
     spark.visible = true;
-    const baseY = bombMesh.userData.fuseBaseY ?? 0.3;
-    const tip = bombMesh.userData.fuseTip;
-    if (tip) {
-      spark.position.set(tip.x * ratio, baseY + tip.y * ratio, tip.z * ratio);
+    if (curve) {
+      const tip = curve.getPointAt(ratio);
+      spark.position.set(tip.x, baseY + tip.y, tip.z);
     }
     const urgent = fuseLeft < 1.2 ? 1.35 : 1.0;
-    spark.scale.setScalar((.72 + Math.random() * .5) * urgent * (bombMesh===handBombMesh ? 0.32:1));
+    spark.scale.setScalar((.72 + Math.random() * .5) * urgent * (bombMesh === handBombMesh ? 0.32 : 1));
     spark.rotation.x += Math.random() * 0.8;
     spark.rotation.y += Math.random() * 0.8;
     spark.rotation.z += Math.random() * 0.8;
@@ -1915,6 +2076,20 @@ function updateFuseVisuals(bombMesh, fuseLeft, fuseTotal, isUnderwater = false) 
       const worldTip = new THREE.Vector3();
       spark.getWorldPosition(worldTip);
       emitFuseSparks(worldTip, fuseLeft < 1.5 ? 4 : 2, fuseLeft < 1.5 ? 1.3 : .85);
+      // Thin drifting fuse smoke puff
+      if (Math.random() < 0.38) {
+        const puff = new THREE.Mesh(fuseSmokeGeo, fuseSmokeMat);
+        puff.position.copy(worldTip);
+        scene.add(puff);
+        debris.push({
+          mesh: puff,
+          vel: new THREE.Vector3((Math.random() - 0.5) * 0.25, 0.7 + Math.random() * 0.5, (Math.random() - 0.5) * 0.25),
+          angVel: new THREE.Vector3(),
+          life: 0.6 + Math.random() * 0.4,
+          buoyant: false,
+          noGravity: true,
+        });
+      }
     }
   }
 }
@@ -1964,6 +2139,7 @@ function updateBombs(dt) {
         b.state = 'water';
         sound.playSplash(Math.min(1, 0.3 + b.packs * 0.1));
         bursts.push(burst(scene,b.pos,b.packs,true));
+        spookFishNear(b.pos, 13 + b.packs * 1.4, 2.2);
         // Visible entry splash ring so players see exact splashdown spot!
         const entryRing = new THREE.Mesh(
           new THREE.RingGeometry(0.28, 0.65, 18),
@@ -1984,8 +2160,22 @@ function updateBombs(dt) {
       b.pos.addScaledVector(b.vel, dt);
       if (b.pos.y < SEABED_Y + 0.3) b.pos.y = SEABED_Y + 0.3;
 
-      // Underwater burning fuse bubble trail for tracking depth & timing!
-      if (b.lit && Math.random() < 0.45) {
+      // Underwater burning fuse bubble trail + pulsing danger glow!
+      if (b.lit) {
+        if (!b.uwGlow) {
+          b.uwGlow = new THREE.Mesh(
+            new THREE.SphereGeometry(0.45, 10, 8),
+            new THREE.MeshBasicMaterial({ color: 0xff6b1a, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false })
+          );
+          b.mesh.add(b.uwGlow);
+        }
+        const urgency = b.fuseLeft < 1.5 ? 24 : 9;
+        const pulse = 0.8 + Math.sin(waveTime * urgency) * 0.45;
+        b.uwGlow.scale.setScalar(pulse * (1 + b.packs * 0.08));
+        b.uwGlow.material.color.setHex(b.fuseLeft < 1.0 ? 0xff2200 : 0xff7b1a);
+        b.uwGlow.material.opacity = b.fuseLeft < 1.0 ? 0.65 : 0.38;
+      }
+      if (b.lit && Math.random() < 0.55) {
         const bubble = new THREE.Mesh(bubbleGeo, bubbleMat);
         bubble.position.set(
           b.pos.x + (Math.random() - 0.5) * 0.25,
