@@ -1,0 +1,20 @@
+{
+  "name": "bomb-fishing-3d",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview --port 4173",
+    "standalone": "node bundle.mjs",
+    "pages": "node bundle.mjs docs/index.html"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.21.5",
+    "vite": "^5.4.0"
+  }
+}

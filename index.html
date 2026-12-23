@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>炸魚大作戰 — Bomb Fishing 3D</title>
+  <link rel="stylesheet" href="./style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="game-container"></div>
+
+  <!-- Water splatter & flash overlay -->
+  <div id="flash-overlay"></div>
+  <div id="splatter-overlay"></div>
+
+  <!-- Slow motion vignette -->
+  <div id="slowmo-overlay">
+    <div class="slowmo-badge">SLOW MOTION</div>
+  </div>
+
+  <!-- Inverted Periscope HUD -->
+  <div id="periscope-overlay">
+    <div class="periscope-mask"></div>
+    <div class="periscope-reticle">
+      <div class="reticle-h"></div>
+      <div class="reticle-v"></div>
+      <div class="reticle-ring"></div>
+    </div>
+    <div class="periscope-depth-scale">
+      <div class="depth-zone shallow">0–5m 淺層</div>
+      <div class="depth-zone mid">5–12m 中層</div>
+      <div class="depth-zone deep">12–22m 深層</div>
+      <div class="depth-zone bed">22m+ 海床</div>
+    </div>
+    <div class="periscope-readout">
+      <div class="readout-label">潛望鏡水深</div>
+      <div class="readout-value" id="periscope-depth">6.5m</div>
+      <div class="readout-sub">按 <b>F</b> 返回甲板 · <b>W/S</b> 上下移動 · 滑鼠轉動視野</div>
+    </div>
+  </div>
+
+  <!-- Underwater sinking HUD -->
+  <div id="drowning-overlay">
+    <div class="drown-title">像秤砣一樣下沉中…</div>
+    <div class="drown-timer" id="drown-timer">5.0s</div>
+    <div class="drown-depth" id="drown-depth">深度 0.0m</div>
+  </div>
+
+  <!-- Gameplay HUD -->
+  <div id="hud">
+    <div id="top-left" class="hud-panel">
+      <div class="stat-row"><span class="stat-label">漁獲總值</span><span class="stat-val" id="hud-score">$0</span></div>
+      <div class="stat-row"><span class="stat-label">剩餘引信</span><span class="stat-val" id="hud-fuses">5</span></div>
+      <div class="stat-row"><span class="stat-label">剩餘炸藥</span><span class="stat-val" id="hud-packs">10</span></div>
+      <div class="stat-row"><span class="stat-label">桌上成品</span><span class="stat-val" id="hud-table">0</span></div>
+    </div>
+
+    <div id="top-right" class="hud-panel">
+      <div class="stat-row"><span class="stat-label">大白鯊</span><span class="stat-val shark-alive" id="hud-shark">巡邏中</span></div>
+      <div id="shark-alert" class="hidden">⚠️ 鯊魚挑釁中！<span id="shark-countdown">8.0</span>s</div>
+    </div>
+
+    <!-- Center crosshair -->
+    <div id="crosshair"></div>
+
+    <!-- Contextual interaction prompt -->
+    <div id="interact-prompt" class="hidden"></div>
+
+    <!-- Handheld bomb status & charge bar -->
+    <div id="held-panel" class="hidden">
+      <div id="held-info">手持：0 包 · 1s 引信</div>
+      <div id="fuse-status">按 <b>E</b> 點燃引信 · 按 <b>G</b> 放回甲板</div>
+      <div id="charge-bar-wrap" class="hidden">
+        <div id="charge-bar-fill"></div>
+        <span id="charge-label">蓄力 0%</span>
+      </div>
+    </div>
+
+    <!-- Workbench close-up UI (mouse clickable!) -->
+    <div id="workbench-ui" class="hidden">
+      <div class="wb-title">炸彈工作台</div>
+      <div class="wb-row">
+        <span class="wb-label">引信長度（Fuse）</span>
+        <div class="wb-ctrl">
+          <button type="button" class="wb-btn" id="wb-fuse-minus">−</button>
+          <b id="wb-fuse">1 秒</b>
+          <button type="button" class="wb-btn" id="wb-fuse-plus">+</button>
+        </div>
+      </div>
+      <div class="wb-row">
+        <span class="wb-label">炸藥包數</span>
+        <div class="wb-ctrl">
+          <button type="button" class="wb-btn" id="wb-packs-minus">−</button>
+          <b id="wb-packs">1 包</b>
+          <button type="button" class="wb-btn" id="wb-packs-plus">+</button>
+        </div>
+      </div>
+      <div class="wb-actions">
+        <button type="button" class="wb-action-primary" id="wb-craft-btn">製作並放上桌（F）</button>
+        <button type="button" class="wb-action-secondary" id="wb-exit-btn">離開（Esc）</button>
+      </div>
+      <div class="wb-hint">可直接用滑鼠點擊調整 · 也支援方向鍵與滾輪</div>
+    </div>
+
+    <!-- Developer Console Toggle Button -->
+    <button type="button" id="dev-toggle-btn" title="開啟開發者控制台 (~ / F1)">⚙ 控制台 (~)</button>
+
+    <!-- Developer Console Panel -->
+    <div id="dev-console" class="hidden">
+      <div class="dev-header">
+        <span>開發者控制台</span>
+        <button type="button" class="dev-close" id="dev-close-btn">✕</button>
+      </div>
+      <div class="dev-section-title">引信（Fuse）各檔位秒數</div>
+      <div class="dev-fuse-grid">
+        <label>第1檔<input type="number" step="0.5" min="0.5" id="dev-fuse-0" /></label>
+        <label>第2檔<input type="number" step="0.5" min="0.5" id="dev-fuse-1" /></label>
+        <label>第3檔<input type="number" step="0.5" min="0.5" id="dev-fuse-2" /></label>
+        <label>第4檔<input type="number" step="0.5" min="0.5" id="dev-fuse-3" /></label>
+        <label>第5檔<input type="number" step="0.5" min="0.5" id="dev-fuse-4" /></label>
+      </div>
+      <div class="dev-section-title">基礎數值</div>
+      <div class="dev-grid">
+        <label>初始引信數<input type="number" step="1" min="1" id="dev-start-fuses" /></label>
+        <label>初始炸藥數<input type="number" step="1" min="1" id="dev-start-packs" /></label>
+        <label>最大蓄力秒數<input type="number" step="0.1" min="0.5" id="dev-max-charge" /></label>
+        <label>基礎投擲速度<input type="number" step="0.5" min="1" id="dev-throw-base" /></label>
+        <label>蓄力額外速度<input type="number" step="0.5" min="1" id="dev-throw-power" /></label>
+        <label>爆炸基礎半徑<input type="number" step="0.2" min="0.5" id="dev-blast-base" /></label>
+        <label>每包增加半徑<input type="number" step="0.1" min="0.1" id="dev-blast-pack" /></label>
+        <label>下沉基礎速度<input type="number" step="0.1" min="0.1" id="dev-sink-base" /></label>
+        <label>每包增加下沉<input type="number" step="0.05" min="0" id="dev-sink-pack" /></label>
+        <label>慢動作秒數<input type="number" step="0.5" min="0" id="dev-slowmo-dur" /></label>
+        <label>慢動作倍率<input type="number" step="0.02" min="0.05" max="1" id="dev-slowmo-scale" /></label>
+        <label>甲板移動速度<input type="number" step="0.2" min="1" id="dev-move-speed" /></label>
+        <label>潛望鏡升降速<input type="number" step="0.5" min="1" id="dev-peri-speed" /></label>
+        <label>鯊魚挑釁秒數<input type="number" step="0.5" min="1" id="dev-shark-taunt" /></label>
+      </div>
+      <label class="dev-check">
+        <input type="checkbox" id="dev-shark-attack" />
+        <span>大白鯊主動攻擊玩家</span>
+      </label>
+      <label class="dev-check">
+        <input type="checkbox" id="dev-auto-track" checked />
+        <span>丟出炸彈後自動第三身追蹤（Space 結束）</span>
+      </label>
+      <div class="dev-actions">
+        <button type="button" id="dev-apply-btn" class="wb-action-primary">套用</button>
+        <button type="button" id="dev-reset-game-btn" class="wb-action-secondary">套用並重開</button>
+        <button type="button" id="dev-defaults-btn" class="wb-action-secondary">還原預設</button>
+      </div>
+      <div class="dev-hint">按 <b>~</b> 或 <b>F1</b> 開關控制台</div>
+    </div>
+
+    <!-- Subtle bottom keybind bar -->
+    <div id="controls-bar">
+      <span><b>WASD</b> 移動／潛望鏡升降</span>
+      <span><b>F</b> 互動／拾取</span>
+      <span><b>G</b> 放下炸彈</span>
+      <span><b>E</b> 點燃</span>
+      <span><b>左鍵</b> 蓄力丟</span>
+      <span><b>右鍵</b> 取消蓄力</span>
+      <span><b>Space</b> 結束追蹤</span>
+      <span><b>M</b> 音樂　<b>N</b> 音效</span>
+      <span><b>R</b> 重開</span>
+    </div>
+
+    <!-- Floating bomb-tracking camera badge -->
+    <div id="track-badge" class="hidden"><b>Space</b> 返回甲板　·　滑鼠環視</div>
+
+    <!-- Floating comedic toast -->
+    <div id="toast" class="hidden"></div>
+
+    <!-- Blast loot unboxing popup -->
+    <div id="loot-popup" class="hidden"></div>
+  </div>
+
+  <!-- Start Screen -->
+  <div id="start-screen">
+    <div class="card">
+      <div class="kicker">★　BOMB FISHING　/　3D</div>
+      <h1>炸魚<span>大作戰</span></h1>
+      <p class="subtitle">帶上 10 包炸藥、5 條引信，滿載而歸！</p>
+      <div class="start-tips">
+        <div><b>F</b> 使用工作台、製作、拿起炸彈</div>
+        <div><b>E</b> 點火後按住左鍵蓄力，放開投擲</div>
+        <div><b>Space</b> 退出追蹤，回船尾按 F 結算</div>
+      </div>
+      <button id="start-btn">開始出海　▶</button>
+      <div class="mix">M　音樂　　N　音效</div>
+    </div>
+  </div>
+
+  <!-- Ending / Result Screen -->
+  <div id="end-screen" class="hidden">
+    <div class="card end-card">
+      <div class="end-stamp" id="end-stamp">結局</div>
+      <h2 id="end-title">《炸魚之王》</h2>
+      <p id="end-desc"></p>
+      <div id="end-receipt" class="receipt"></div>
+      <div class="end-stats">
+        <div><span>總收入</span><b id="end-score">$0</b></div>
+        <div><span>炸飛魚數</span><b id="end-fish">0</b></div>
+        <div><span>大白鯊</span><b id="end-shark">存活</b></div>
+      </div>
+      <button id="restart-btn">再炸一局（R）</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/game.js"></script>
+</body>
+</html>
+
