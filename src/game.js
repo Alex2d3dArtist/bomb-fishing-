@@ -1816,6 +1816,7 @@ function triggerExplosion(pos, packs, heldInHand = false) {
 let lastTime = performance.now();
 let waveTime = 0;
 let lastLanding=-1;
+let _waterNormalTick = 0;
 
 function updateWater(dt) {
   waveTime += dt;
@@ -1843,6 +1844,12 @@ function updateWater(dt) {
     if (imp.age > 6.5) {
       waterImpulses.splice(i, 1);
     }
+  }
+
+  const hasImpulses = waterImpulses.length > 0;
+  _waterNormalTick = (_waterNormalTick + 1) & 1;
+  if (!hasImpulses && _waterNormalTick === 0) {
+    return;
   }
 
   const posAttr = waterGeo.attributes.position;
@@ -1949,8 +1956,18 @@ function bounceOffBoatHull(pos, vel, radius = 0.6, horizontalOnly = false) {
   }
 }
 
+const _fishTmpLook = new THREE.Vector3();
+
+function fishBodyRadius(species) {
+  return species === 'sunfish' ? 1.55 : species === 'tuna' ? 0.95 : 0.45;
+}
+
 function updateFish(dt) {
-  for (const f of fishes) {
+  const count = fishes.length;
+  const maxStepDt = Math.min(dt, 0.05);
+
+  for (let i = 0; i < count; i++) {
+    const f = fishes[i];
     if (f.ragdoll) {
       const hullPad = f.species === 'sunfish' ? 1.55 : f.species === 'tuna' ? 0.95 : 0.55;
       if (f.floating) {
@@ -1966,6 +1983,34 @@ function updateFish(dt) {
         f.mesh.rotation.x = THREE.MathUtils.lerp(f.mesh.rotation.x, Math.sin(waveTime * 1.4 + f.floatPhase) * 0.08, Math.min(1, 3.0 * dt));
         f.mesh.position.copy(f.pos);
         poseSwimmer(f.mesh, 'float', waveTime, f.phase, dt, f.bend);
+        continue;
+      }
+
+      if (f.submerged) {
+        // Plunge underwater with strong drag, then gently buoy back up to the surface!
+        const dragY = Math.pow(0.08, dt);
+        const dragXZ = Math.pow(0.2, dt);
+        const dragAng = Math.pow(0.14, dt);
+        f.vel.y = f.vel.y * dragY + 5.8 * dt;
+        f.vel.x *= dragXZ;
+        f.vel.z *= dragXZ;
+        f.angVel.multiplyScalar(dragAng);
+        f.pos.addScaledVector(f.vel, dt);
+        if (f.pos.y < SEA_Y - 3.2) {
+          f.pos.y = SEA_Y - 3.2;
+          if (f.vel.y < 0) f.vel.y *= 0.2;
+        }
+        bounceOffBoatHull(f.pos, f.vel, hullPad, false);
+        f.mesh.rotation.x += f.angVel.x * dt;
+        f.mesh.rotation.y += f.angVel.y * dt;
+        f.mesh.rotation.z = THREE.MathUtils.lerp(f.mesh.rotation.z, f.floatRoll, Math.min(1, 1.8 * dt));
+        f.mesh.rotation.x = THREE.MathUtils.lerp(f.mesh.rotation.x, 0, Math.min(1, 1.5 * dt));
+        f.mesh.position.copy(f.pos);
+        poseSwimmer(f.mesh, 'float', waveTime, f.phase, dt, f.bend);
+        if (f.vel.y >= 0 && f.pos.y >= SEA_Y - 0.08) {
+          f.floating = true;
+          f.vel.y = 0;
+        }
         continue;
       }
 
@@ -1994,8 +2039,8 @@ function updateFish(dt) {
         f.vel.multiplyScalar(0.2);
         f.angVel.multiplyScalar(0.2);
       } else if (f.pos.y <= SEA_Y + 0.05 && f.vel.y <= 1.2) {
-        // Every dead fish floats on the sea surface!
-        f.floating = true;
+        // Enter the water smoothly instead of bouncing off a hard floor!
+        f.submerged = true;
         if(f.pos.y>-.95 && waveTime>lastLanding+.12){
           lastLanding=waveTime;
           sound.playSplash(.24);
@@ -2004,46 +2049,104 @@ function updateFish(dt) {
         f.floatPhase = Math.random() * Math.PI * 2;
         f.floatRoll = (Math.random() < 0.5 ? 1 : -1) * (Math.PI * 0.52 + (Math.random() - 0.5) * 0.45);
         if (f.bend) f.bend.floatSign = Math.sin(f.floatRoll) >= 0 ? 1 : -1;
-        f.vel.y = 0;
-        if (f.pos.y < SEA_Y - 0.2) f.pos.y = SEA_Y - 0.2;
+        f.vel.y *= 0.42;
+        f.vel.x *= 0.65;
+        f.vel.z *= 0.65;
+        f.angVel.multiplyScalar(0.55);
       }
       f.mesh.position.copy(f.pos);
       continue;
     }
 
-    // Boids-style schooling behavior within depth layer
+    // Zero-GC Boids schooling behavior with stronger inverse-square separation & cross-species avoidance
     const cfg = SPECIES_CONFIG[f.species];
-    const align = new THREE.Vector3();
-    const coh = new THREE.Vector3();
-    const sep = new THREE.Vector3();
+    const rF = fishBodyRadius(f.species);
+    const neighborDist = Math.min(12, 7.5 + cfg.scale);
+    const neighborDistSq = neighborDist * neighborDist;
+    const fx = f.pos.x, fy = f.pos.y, fz = f.pos.z;
+
+    let alignX = 0, alignY = 0, alignZ = 0;
+    let cohX = 0, cohY = 0, cohZ = 0;
+    let sepX = 0, sepY = 0, sepZ = 0;
     let neighbors = 0;
 
-    for (const o of fishes) {
-      if (o === f || o.ragdoll || o.species !== f.species) continue;
-      const d = f.pos.distanceTo(o.pos);
-      if (d < Math.min(12,7.5+cfg.scale) && d > 0.01) {
-        align.add(o.vel);
-        coh.add(o.pos);
-        if (d < Math.min(10,2.96*cfg.scale)) {
-          sep.add(f.pos.clone().sub(o.pos).divideScalar(d));
-        }
+    for (let j = 0; j < count; j++) {
+      if (j === i) continue;
+      const o = fishes[j];
+      if (o.ragdoll) continue;
+
+      const dx = fx - o.pos.x;
+      const dy = fy - o.pos.y;
+      const dz = fz - o.pos.z;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq <= 0.0001) continue;
+
+      const sameSpecies = o.species === f.species;
+      const rO = sameSpecies ? rF : fishBodyRadius(o.species);
+      const sepDist = Math.min(9.5, (rF + rO) * 2.35 + (sameSpecies ? 0.55 * cfg.scale : 0.6));
+      const sepDistSq = sepDist * sepDist;
+
+      if (dSq < sepDistSq) {
+        const d = Math.sqrt(dSq);
+        // Stronger inverse-square push as fish get close so they peel apart smoothly instead of overlapping
+        const inv = Math.min(6.0, 1.0 / (d * d));
+        const nx = dx / d;
+        const ny = dy / d;
+        const nz = dz / d;
+        const weight = sameSpecies ? inv : inv * 1.4;
+        sepX += nx * weight;
+        sepY += ny * weight * 0.55;
+        sepZ += nz * weight;
+      }
+
+      if (sameSpecies && dSq < neighborDistSq) {
+        alignX += o.vel.x;
+        alignY += o.vel.y;
+        alignZ += o.vel.z;
+        cohX += o.pos.x;
+        cohY += o.pos.y;
+        cohZ += o.pos.z;
         neighbors++;
       }
     }
 
     if (neighbors > 0) {
-      align.divideScalar(neighbors).normalize().multiplyScalar(cfg.speed);
-      coh.divideScalar(neighbors).sub(f.pos).normalize().multiplyScalar(cfg.speed * 0.6);
-      f.vel.addScaledVector(align.sub(f.vel), 1.6 * dt);
-      f.vel.addScaledVector(coh, 1.1 * dt);
-      sep.y *= .25;
-      f.vel.addScaledVector(sep, 3.2 * dt);
+      const aLen = Math.hypot(alignX, alignY, alignZ);
+      if (aLen > 0.001) {
+        const aScale = cfg.speed / aLen;
+        f.vel.x += (alignX * aScale - f.vel.x) * 1.45 * dt;
+        f.vel.y += (alignY * aScale - f.vel.y) * 1.45 * dt;
+        f.vel.z += (alignZ * aScale - f.vel.z) * 1.45 * dt;
+      }
+      const cDx = cohX / neighbors - fx;
+      const cDy = cohY / neighbors - fy;
+      const cDz = cohZ / neighbors - fz;
+      const cLen = Math.hypot(cDx, cDy, cDz);
+      if (cLen > 0.001) {
+        const cScale = (cfg.speed * 0.52) / cLen;
+        f.vel.x += cDx * cScale * 0.9 * dt;
+        f.vel.y += cDy * cScale * 0.9 * dt;
+        f.vel.z += cDz * cScale * 0.9 * dt;
+      }
+    }
+
+    if (sepX !== 0 || sepY !== 0 || sepZ !== 0) {
+      f.vel.x += sepX * 6.8 * dt;
+      f.vel.y += sepY * 6.8 * dt;
+      f.vel.z += sepZ * 6.8 * dt;
     }
 
     // Gentle pull toward patrol area around the boat
-    const toCenter = new THREE.Vector3(0, (cfg.depthMin + cfg.depthMax) / 2, -12).sub(f.pos);
-    if (toCenter.length() > 16) {
-      f.vel.addScaledVector(toCenter.normalize(), 4.2 * dt);
+    const midY = (cfg.depthMin + cfg.depthMax) * 0.5;
+    const tcX = -fx;
+    const tcY = midY - fy;
+    const tcZ = -12 - fz;
+    const tcLen = Math.hypot(tcX, tcY, tcZ);
+    if (tcLen > 16) {
+      const pull = (4.2 * dt) / tcLen;
+      f.vel.x += tcX * pull;
+      f.vel.y += tcY * pull;
+      f.vel.z += tcZ * pull;
     }
     if (f.pos.y > cfg.depthMax) f.vel.y -= 6 * dt;
     if (f.pos.y < cfg.depthMin) f.vel.y += 6 * dt;
@@ -2058,16 +2161,75 @@ function updateFish(dt) {
       if (f.spookDir) f.vel.addScaledVector(f.spookDir, 18 * dt);
     }
 
-    f.vel.normalize().multiplyScalar(cfg.speed * speedMul);
-    f.vel.y=THREE.MathUtils.clamp(f.vel.y,-cfg.speed*.28*speedMul,cfg.speed*.28*speedMul);
+    const vLen = Math.hypot(f.vel.x, f.vel.y, f.vel.z) || 1;
+    const vScale = (cfg.speed * speedMul) / vLen;
+    f.vel.x *= vScale;
+    f.vel.y = THREE.MathUtils.clamp(f.vel.y * vScale, -cfg.speed * 0.28 * speedMul, cfg.speed * 0.28 * speedMul);
+    f.vel.z *= vScale;
     f.pos.addScaledVector(f.vel, dt);
-    if(f.pos.y>cfg.depthMax||f.pos.y<cfg.depthMin){
-      f.pos.y=THREE.MathUtils.clamp(f.pos.y,cfg.depthMin,cfg.depthMax);
-      f.vel.y*=-.6;
+    if (f.pos.y > cfg.depthMax || f.pos.y < cfg.depthMin) {
+      f.pos.y = THREE.MathUtils.clamp(f.pos.y, cfg.depthMin, cfg.depthMax);
+      f.vel.y *= -0.6;
     }
     f.mesh.position.copy(f.pos);
-    f.mesh.lookAt(f.pos.clone().add(f.vel));
+    _fishTmpLook.set(f.pos.x + f.vel.x, f.pos.y + f.vel.y, f.pos.z + f.vel.z);
+    f.mesh.lookAt(_fishTmpLook);
     poseSwimmer(f.mesh, 'swim', waveTime * tailRate, f.phase, dt);
+  }
+
+  // Pairwise soft minimum-distance resolution (alive fish + floating dead fish) to eliminate heavy overlap
+  const pushFactor = Math.min(1, 7.5 * maxStepDt);
+  for (let i = 0; i < count; i++) {
+    const a = fishes[i];
+    const aAlive = !a.ragdoll;
+    const aFloat = a.ragdoll && a.floating;
+    if (!aAlive && !aFloat) continue;
+    const rA = fishBodyRadius(a.species);
+
+    for (let j = i + 1; j < count; j++) {
+      const b = fishes[j];
+      const bAlive = !b.ragdoll;
+      const bFloat = b.ragdoll && b.floating;
+      if (aAlive !== bAlive || aFloat !== bFloat) continue;
+
+      const rB = fishBodyRadius(b.species);
+      const minDist = (rA + rB) * (aFloat ? 1.12 : 1.05);
+      const dx = b.pos.x - a.pos.x;
+      const dz = b.pos.z - a.pos.z;
+      const dy = aFloat ? 0 : b.pos.y - a.pos.y;
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (dSq >= minDist * minDist) continue;
+
+      let nx = 1, ny = 0, nz = 0;
+      let d = 0;
+      if (dSq > 0.00001) {
+        d = Math.sqrt(dSq);
+        nx = dx / d;
+        ny = dy / d;
+        nz = dz / d;
+      } else {
+        const ang = (i * 1.618 + j * 2.399) % (Math.PI * 2);
+        nx = Math.cos(ang);
+        nz = Math.sin(ang);
+      }
+      const overlap = (minDist - d) * 0.5 * pushFactor;
+      a.pos.x -= nx * overlap;
+      a.pos.z -= nz * overlap;
+      b.pos.x += nx * overlap;
+      b.pos.z += nz * overlap;
+      if (aAlive) {
+        const cfgA = SPECIES_CONFIG[a.species];
+        const cfgB = SPECIES_CONFIG[b.species];
+        a.pos.y = THREE.MathUtils.clamp(a.pos.y - ny * overlap * 0.45, cfgA.depthMin, cfgA.depthMax);
+        b.pos.y = THREE.MathUtils.clamp(b.pos.y + ny * overlap * 0.45, cfgB.depthMin, cfgB.depthMax);
+      } else {
+        // Keep pushed floating dead fish outside the boat hull
+        bounceOffBoatHull(a.pos, a.vel, rA + 0.1, true);
+        bounceOffBoatHull(b.pos, b.vel, rB + 0.1, true);
+      }
+      a.mesh.position.copy(a.pos);
+      b.mesh.position.copy(b.pos);
+    }
   }
 }
 
@@ -2418,6 +2580,16 @@ function updateEffects(dt) {
     }
   }
 
+  const MAX_DEBRIS = 200;
+  if (debris.length > MAX_DEBRIS) {
+    for (let i = 0; i < debris.length && debris.length > MAX_DEBRIS; i++) {
+      if (debris[i].persistFloat) continue;
+      scene.remove(debris[i].mesh);
+      debris.splice(i, 1);
+      i--;
+    }
+  }
+
   for (let i = debris.length - 1; i >= 0; i--) {
     const d = debris[i];
     d.life -= dt;
@@ -2661,61 +2833,119 @@ function updatePlayer(simDt, realDt) {
   updateAimPreview();
 }
 
-function updateHUD() {
-  hudScore.textContent = `$${state.score}`;
-  hudFuses.textContent = String(state.fusesLeft);
-  hudPacks.textContent = String(state.packsLeft);
-  hudTable.textContent = String(activeBombs.filter((b) => b.state === 'table').length);
+const _hudCache = {};
 
+function updateHUD() {
+  const scoreStr = `$${state.score}`;
+  if (_hudCache.score !== scoreStr) {
+    _hudCache.score = scoreStr;
+    hudScore.textContent = scoreStr;
+  }
+  const fusesStr = String(state.fusesLeft);
+  if (_hudCache.fuses !== fusesStr) {
+    _hudCache.fuses = fusesStr;
+    hudFuses.textContent = fusesStr;
+  }
+  const packsStr = String(state.packsLeft);
+  if (_hudCache.packs !== packsStr) {
+    _hudCache.packs = packsStr;
+    hudPacks.textContent = packsStr;
+  }
+  let tableCount = 0;
+  for (let i = 0; i < activeBombs.length; i++) {
+    if (activeBombs[i].state === 'table') tableCount++;
+  }
+  if (_hudCache.table !== tableCount) {
+    _hudCache.table = tableCount;
+    hudTable.textContent = String(tableCount);
+  }
+
+  let sharkText, sharkCls, showSharkAlert, sharkTimerStr = '';
   if (!shark.alive) {
-    hudShark.textContent = '已炸飛！';
-    hudShark.className = 'stat-val shark-dead';
-    sharkAlert.classList.add('hidden');
+    sharkText = '已炸飛！';
+    sharkCls = 'stat-val shark-dead';
+    showSharkAlert = false;
   } else if (shark.state === 'taunt') {
-    hudShark.textContent = '挑釁中';
-    hudShark.className = 'stat-val shark-alive';
-    sharkAlert.classList.remove('hidden');
-    sharkCountdownEl.textContent = Math.max(0, shark.stateTimer).toFixed(1);
+    sharkText = '挑釁中';
+    sharkCls = 'stat-val shark-alive';
+    showSharkAlert = true;
+    sharkTimerStr = Math.max(0, shark.stateTimer).toFixed(1);
   } else {
-    hudShark.textContent = DEV_CONFIG.sharkAttackEnabled ? '巡邏中' : '巡邏中（和平）';
-    hudShark.className = 'stat-val shark-alive';
-    sharkAlert.classList.add('hidden');
+    sharkText = DEV_CONFIG.sharkAttackEnabled ? '巡邏中' : '巡邏中（和平）';
+    sharkCls = 'stat-val shark-alive';
+    showSharkAlert = false;
+  }
+  if (_hudCache.sharkText !== sharkText) {
+    _hudCache.sharkText = sharkText;
+    hudShark.textContent = sharkText;
+  }
+  if (_hudCache.sharkCls !== sharkCls) {
+    _hudCache.sharkCls = sharkCls;
+    hudShark.className = sharkCls;
+  }
+  if (_hudCache.showSharkAlert !== showSharkAlert) {
+    _hudCache.showSharkAlert = showSharkAlert;
+    sharkAlert.classList.toggle('hidden', !showSharkAlert);
+  }
+  if (showSharkAlert && _hudCache.sharkTimerStr !== sharkTimerStr) {
+    _hudCache.sharkTimerStr = sharkTimerStr;
+    sharkCountdownEl.textContent = sharkTimerStr;
   }
 
   // Held bomb panel
-  if (state.heldBomb) {
-    heldPanel.classList.remove('hidden');
-    heldInfo.textContent = `手持：${state.heldBomb.packs} 包 · ${state.heldBomb.fuseTotal}s 引信`;
-    if (state.heldBomb.lit) {
-      fuseStatus.textContent = '🔥 盯緊引信繩，放開左鍵投擲！';
-      fuseStatus.className = 'burning';
-    } else {
-      fuseStatus.textContent = 'E 點火 · G 放下';
-      fuseStatus.className = '';
+  const hasHeld = !!state.heldBomb;
+  if (_hudCache.hasHeld !== hasHeld) {
+    _hudCache.hasHeld = hasHeld;
+    heldPanel.classList.toggle('hidden', !hasHeld);
+  }
+  if (hasHeld) {
+    const hInfo = `手持：${state.heldBomb.packs} 包 · ${state.heldBomb.fuseTotal}s 引信`;
+    if (_hudCache.hInfo !== hInfo) {
+      _hudCache.hInfo = hInfo;
+      heldInfo.textContent = hInfo;
+    }
+    const fTxt = state.heldBomb.lit ? '🔥 盯緊引信繩，放開左鍵投擲！' : 'E 點火 · G 放下';
+    const fCls = state.heldBomb.lit ? 'burning' : '';
+    if (_hudCache.fTxt !== fTxt) {
+      _hudCache.fTxt = fTxt;
+      fuseStatus.textContent = fTxt;
+    }
+    if (_hudCache.fCls !== fCls) {
+      _hudCache.fCls = fCls;
+      fuseStatus.className = fCls;
+    }
+    if (_hudCache.charging !== state.charging) {
+      _hudCache.charging = state.charging;
+      chargeBarWrap.classList.toggle('hidden', !state.charging);
     }
     if (state.charging) {
       const pct = Math.round((state.chargeTime / DEV_CONFIG.maxChargeTime) * 100);
-      chargeBarWrap.classList.remove('hidden');
-      chargeBarFill.style.width = `${pct}%`;
-      chargeLabel.textContent = `蓄力 ${pct}%`;
-    } else {
-      chargeBarWrap.classList.add('hidden');
+      if (_hudCache.pct !== pct) {
+        _hudCache.pct = pct;
+        chargeBarFill.style.width = `${pct}%`;
+        chargeLabel.textContent = `蓄力 ${pct}%`;
+      }
     }
-  } else {
-    heldPanel.classList.add('hidden');
   }
 
   // Show return-to-wheel notice once all fuses are spent and no bombs remain active
   const outOfFuses = state.phase === 'playing' && state.fusesLeft <= 0 && !state.heldBomb && activeBombs.length === 0;
-  returnNoticeEl.classList.toggle('hidden', !outOfFuses);
+  if (_hudCache.outOfFuses !== outOfFuses) {
+    _hudCache.outOfFuses = outOfFuses;
+    returnNoticeEl.classList.toggle('hidden', !outOfFuses);
+  }
 
   // Contextual prompt
   const target = state.phase === 'playing' ? getLookTarget() : null;
-  if (target) {
-    interactPrompt.textContent = target.text;
-    interactPrompt.classList.remove('hidden');
-  } else {
-    interactPrompt.classList.add('hidden');
+  const pText = target ? target.text : '';
+  if (_hudCache.pText !== pText) {
+    _hudCache.pText = pText;
+    if (pText) {
+      interactPrompt.textContent = pText;
+      interactPrompt.classList.remove('hidden');
+    } else {
+      interactPrompt.classList.add('hidden');
+    }
   }
 }
 
