@@ -99,6 +99,7 @@ export function startGroove(ctx, output, noise) {
     return buf;
   }
   const kick=drum('kick'), snare=drum('snare'), hat=drum('hat'), wash=drum('wash');
+  const transport={tempo:1};
   let next=ctx.currentTime+.10, cursor=0;
   function schedule(){
     const now=ctx.currentTime;
@@ -127,9 +128,10 @@ export function startGroove(ctx, output, noise) {
       for(const [start,n,len] of phrases[bar]||[]){
         if(start===i)play(at,sample('string',n),len*step,.062,.18,true);
       }
-      cursor++;next+=step;
+      cursor++;next+=step/transport.tempo;
     }
   }
   schedule();
   setInterval(schedule,65);
+  return transport;
 }

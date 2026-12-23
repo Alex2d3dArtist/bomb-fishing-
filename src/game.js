@@ -1,3 +1,5 @@
+import { createLens } from './lens.js';
+import { plume } from './plume.js';
 import {stickMesh,strap,twine,bind} from './pack.js';
 import {oceanMaterial,burst} from './surf.js';
 import {planks,grimeTex,swimmer,poseSwimmer,touches} from './art.js';
@@ -89,7 +91,7 @@ const SHARK_BOUNTY = 800;
 // ============================================================
 const container = document.getElementById('game-container');
 const flashOverlay = document.getElementById('flash-overlay');
-const splatterOverlay = document.getElementById('splatter-overlay');
+
 const slowmoOverlay = document.getElementById('slowmo-overlay');
 const periscopeOverlay = document.getElementById('periscope-overlay');
 const periscopeDepthEl = document.getElementById('periscope-depth');
@@ -163,6 +165,9 @@ renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.16;
 container.appendChild(renderer.domElement);
+const lens = createLens(renderer);
+const fuseLight = new THREE.PointLight(0xff8021, 0, 1.8, 1.6);
+scene.add(fuseLight);
 
 // Bright crisp afternoon sunlight over gritty weathered boat
 const hemiLight = new THREE.HemisphereLight(0xe4f5ff, 0x1e5c78, 1.15);
@@ -582,6 +587,9 @@ glowGradient.addColorStop(1,'#ff5a0000');
 brush.fillStyle=glowGradient;
 brush.fillRect(0,0,96,96);
 const glowMat=new THREE.SpriteMaterial({map:new THREE.CanvasTexture(glow),blending:THREE.AdditiveBlending,depthWrite:false});
+const handGlow=glowMat.clone();
+handGlow.depthTest=false;
+handGlow.opacity=.22;
 // Create a 3D bomb mesh with scaled dynamite sticks & Western-style rope fuse
 function createBombMesh(packs, fuseLen, isBurning = false) {
   const g = new THREE.Group();
@@ -659,12 +667,13 @@ function createBombMesh(packs, fuseLen, isBurning = false) {
   const spark = new THREE.Group();
   spark.name = 'spark';
   const core = new THREE.Mesh(
-    new THREE.SphereGeometry(0.055, 8, 8),
-    new THREE.MeshBasicMaterial({ color: 0xffffff })
+    new THREE.SphereGeometry(0.044, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xff9e32 })
   );
   const halo = new THREE.Sprite(glowMat);
-  halo.scale.setScalar(.56);
-  const flareMat = new THREE.MeshBasicMaterial({ color: 0xffe45e, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+  halo.name='fuseGlow';
+  halo.scale.setScalar(.46);
+  const flareMat = new THREE.MeshBasicMaterial({ color: 0xffb442, transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false });
   const flare1 = new THREE.Mesh(new THREE.PlaneGeometry(0.32, 0.013), flareMat);
   const flare2 = flare1.clone();
   flare2.rotation.z = Math.PI / 2;
@@ -672,6 +681,9 @@ function createBombMesh(packs, fuseLen, isBurning = false) {
   flare3.rotation.y = Math.PI / 2;
   const flare4 = flare1.clone();
   flare4.rotation.set(Math.PI / 4, 0, Math.PI / 4);
+  // Draw the halo after translucent smoke.
+  halo.position.z=.012;
+  halo.renderOrder=8;
   spark.add(core, halo, flare1, flare2, flare3, flare4);
 
   const tip = curve.getPointAt(1);
@@ -729,6 +741,7 @@ function updateHandBombMesh() {
     handBombMesh = createBombMesh(state.heldBomb.packs, state.heldBomb.fuseTotal, state.heldBomb.lit);
     handBombMesh.position.set(0.36, -0.34, -0.68);
     handBombMesh.rotation.set(0.12, -0.35, 0.08);
+    handBombMesh.getObjectByName('fuseGlow').material=handGlow;
     camera.add(handBombMesh);
   }
 }
@@ -1087,10 +1100,6 @@ function flashScreen(opacity = 0.85) {
   setTimeout(() => (flashOverlay.style.opacity = '0'), 140);
 }
 
-function splashLens(opacity = 0.9) {
-  splatterOverlay.style.opacity = String(opacity);
-  setTimeout(() => (splatterOverlay.style.opacity = '0'), 1800);
-}
 
 // ============================================================
 // Reset / Start Game
@@ -1127,7 +1136,10 @@ function resetGame() {
 
   state.phase = 'playing';
   state.toastTimer=0; toastEl.classList.add('hidden');
-  flashOverlay.style.opacity='0'; splatterOverlay.style.opacity='0';
+  flashOverlay.style.opacity='0';
+  lens.clear();
+  fuseLight.intensity=0;
+  for(const puff of smokePool)puff.visible=false;
   state.mode = 'deck';
   state.score = 0;
   state.fishKilled = 0;
@@ -1595,7 +1607,7 @@ function shatterBoat(epicenter) {
 
 function triggerExplosion(pos, packs, heldInHand = false) {
   const isEmpty = packs === 0;
-  sound.playExplosion(packs);
+  sound.playExplosion(packs,pos);
   flashScreen(isEmpty ? 0.25 : Math.min(0.95, 0.45 + packs * 0.06));
   state.shakeAmt = isEmpty ? 0.15 : Math.min(1.8, 0.35 + packs * 0.15);
 
@@ -1605,7 +1617,8 @@ function triggerExplosion(pos, packs, heldInHand = false) {
     state.slowmoTimer = DEV_CONFIG.slowmoDuration;
     state.fovPunch = Math.min(20, 7 + packs * 1.4);
     if (DEV_CONFIG.slowmoDuration > 0) slowmoOverlay.classList.add('active');
-    if (pos.distanceTo(player.pos) < 26) splashLens(Math.min(1.0, 0.55 + packs * 0.05));
+    const distance=camera.position.distanceTo(pos);
+    lens.impact(pos, THREE.MathUtils.clamp((36-distance)/25,0,1));
   }
 
   // Blast radius
@@ -1641,6 +1654,12 @@ function triggerExplosion(pos, packs, heldInHand = false) {
   }
 
   bursts.push(burst(scene,pos,packs));
+  if(!isEmpty){
+    bursts.push(plume(scene,pos,packs,landing=>{
+      spawnWaterRipple(landing.x,landing.z,.48,5.2,1.45,.76);
+      sound.playSplash(.68,landing);
+    }));
+  }
   if(!isEmpty){
     for(const [width,speed,life] of [[.065,18,1.04],[.14,10,1.55]]){
       const ring=new THREE.Mesh(new THREE.RingGeometry(1-width,1,100),
@@ -1714,7 +1733,7 @@ function triggerExplosion(pos, packs, heldInHand = false) {
       if (DEV_CONFIG.sharkAttackEnabled && shark.state === 'patrol') {
         shark.state = 'taunt';
         shark.stateTimer = DEV_CONFIG.sharkTauntDuration;
-        sound.playSharkTaunt();
+        sound.playSharkTaunt(shark.pos);
         showToast('🦈 你拿空引信砸怒大白鯊了！');
       }
     } else if (!isEmpty && touches(shark.mesh,pos,radius,'shark')) {
@@ -2106,7 +2125,7 @@ function updateFish(dt) {
         f.submerged = true;
         if(f.pos.y>-.95 && waveTime>lastLanding+.12){
           lastLanding=waveTime;
-          sound.playSplash(f.species === 'sunfish' ? 0.55 : f.species === 'tuna' ? 0.36 : 0.22);
+          sound.playSplash(f.species === 'sunfish' ? 0.55 : f.species === 'tuna' ? 0.36 : 0.22,f.pos);
           bursts.push(burst(scene,f.pos,0,true));
         }
         spawnSplashBubbles(f.pos, wp.bubbles, f.species === 'sunfish' ? 1.5 : f.species === 'tuna' ? 1.0 : 0.7);
@@ -2331,7 +2350,7 @@ function updateShark(dt) {
       if (shark.bend) shark.bend.floatSign = Math.sin(shark.floatRoll) >= 0 ? 1 : -1;
       shark.vel.y = 0;
       bursts.push(burst(scene, new THREE.Vector3(shark.pos.x, SEA_Y, shark.pos.z), 3, true));
-      sound.playSplash(1.0);
+      sound.playSplash(1.0,shark.pos);
     }
     return;
   }
@@ -2362,7 +2381,7 @@ function updateShark(dt) {
     if (DEV_CONFIG.sharkAttackEnabled && shark.stateTimer <= 0 && state.phase === 'playing') {
       shark.state = 'taunt';
       shark.stateTimer = DEV_CONFIG.sharkTauntDuration;
-      sound.playSharkTaunt();
+      sound.playSharkTaunt(shark.pos);
       showToast('⚠️ 大白鯊跳出水面挑釁你！快炸牠！', 3.2);
       // Spawn dramatic breach splash ring at shark position
       const breachRing = new THREE.Mesh(
@@ -2373,7 +2392,7 @@ function updateShark(dt) {
       breachRing.position.set(shark.pos.x, SEA_Y + 0.16, shark.pos.z);
       scene.add(breachRing);
       shockRings.push({ mesh: breachRing, life: 1.5, maxLife: 1.5, expand: 4.5 });
-      sound.playSplash(0.95);
+      sound.playSplash(0.95,shark.pos);
     }
   } else if (shark.state === 'taunt') {
     shark.stateTimer -= dt;
@@ -2410,7 +2429,7 @@ const bubbleMat = new THREE.MeshBasicMaterial({ color: 0xeaffff, transparent: tr
 const bubbleGeo = new THREE.SphereGeometry(0.11, 6, 6);
 const sparkParticleGeo = new THREE.SphereGeometry(0.008, 5, 4);
 const sparkMats = [
-  new THREE.MeshBasicMaterial({ color: 0xffffff }),
+  new THREE.MeshBasicMaterial({ color: 0xffb540 }),
   new THREE.MeshBasicMaterial({ color: 0xffe45e }),
   new THREE.MeshBasicMaterial({ color: 0xff7b1a }),
 ];
@@ -2420,10 +2439,11 @@ function emitFuseSparks(worldPos, count = 3, spread = 2.4) {
     const mat = sparkMats[Math.floor(Math.random() * sparkMats.length)];
     const p = new THREE.Mesh(sparkParticleGeo, mat);
     p.position.copy(worldPos);
-    p.scale.set(.63,1.9,.63);
+    p.scale.set(.38,2.45,.38);
     scene.add(p);
     debris.push({
       mesh: p,
+      ember: true,
       vel: new THREE.Vector3(
         (Math.random() - 0.5) * spread * 2,
         0.55 + Math.random() * spread * .7,
@@ -2436,8 +2456,39 @@ function emitFuseSparks(worldPos, count = 3, spread = 2.4) {
   }
 }
 
-const fuseSmokeGeo = new THREE.SphereGeometry(0.036, 6, 5);
-const fuseSmokeMat = new THREE.MeshBasicMaterial({ color: 0xcbd2d6, transparent: true, opacity: 0.36, depthWrite: false });
+// A small reusable pool keeps smoke independent of the underwater bubble culling.
+const smokeCanvas=document.createElement('canvas');
+smokeCanvas.width=smokeCanvas.height=64;
+const smokeBrush=smokeCanvas.getContext('2d');
+const smokeGradient=smokeBrush.createRadialGradient(32,32,0,32,32,32);
+smokeGradient.addColorStop(0,'#e7e2d8');
+smokeGradient.addColorStop(1,'#abb6c000');
+smokeBrush.fillStyle=smokeGradient;
+smokeBrush.fillRect(0,0,64,64);
+const smokeTexture=new THREE.CanvasTexture(smokeCanvas);
+const smokePool=Array.from({length:42},()=>{
+  const sprite=new THREE.Sprite(new THREE.SpriteMaterial({
+    map:smokeTexture,transparent:true,depthWrite:false
+  }));
+  sprite.visible=false;
+  sprite.renderOrder=7;
+  scene.add(sprite);
+  return sprite;
+});
+let nextPuff=0;
+function driftSmoke(dt){
+  for(const puff of smokePool){
+    if(!puff.visible)continue;
+    const age=puff.userData.age+=dt;
+    puff.position.y+=dt*.48;
+    puff.position.x+=dt*(.12+.09*Math.sin(age*9+puff.id));
+    puff.scale.setScalar(.024+age*.135);
+    puff.material.opacity=.26*Math.max(0,1-age/.78);
+    puff.visible=age<.78;
+  }
+}
+const emberUp=new THREE.Vector3(0,1,0);
+const emberDirection=new THREE.Vector3();
 
 function updateFuseVisuals(bombMesh, fuseLeft, fuseTotal, isUnderwater = false) {
   if (!bombMesh) return;
@@ -2473,34 +2524,39 @@ function updateFuseVisuals(bombMesh, fuseLeft, fuseTotal, isUnderwater = false) 
       spark.position.set(tip.x, baseY + tip.y, tip.z);
     }
     const urgent = fuseLeft < 1.2 ? 1.35 : 1.0;
-    spark.scale.setScalar((.72 + Math.random() * .5) * urgent * (bombMesh === handBombMesh ? 0.32 : 1));
+    const flicker = .95 + .1 * Math.sin(waveTime * 38);
+    spark.scale.setScalar(flicker * (bombMesh === handBombMesh ? .24 : urgent));
     spark.rotation.x += Math.random() * 0.8;
     spark.rotation.y += Math.random() * 0.8;
     spark.rotation.z += Math.random() * 0.8;
 
+
     if (!isUnderwater) {
       const worldTip = new THREE.Vector3();
       spark.getWorldPosition(worldTip);
-      emitFuseSparks(worldTip, fuseLeft < 1.5 ? 4 : 2, fuseLeft < 1.5 ? 1.3 : .85);
-      // Thin drifting fuse smoke puff
-      if (Math.random() < 0.38) {
-        const puff = new THREE.Mesh(fuseSmokeGeo, fuseSmokeMat);
-        puff.position.copy(worldTip);
-        scene.add(puff);
-        debris.push({
-          mesh: puff,
-          vel: new THREE.Vector3((Math.random() - 0.5) * 0.25, 0.7 + Math.random() * 0.5, (Math.random() - 0.5) * 0.25),
-          angVel: new THREE.Vector3(),
-          life: 0.6 + Math.random() * 0.4,
-          buoyant: false,
-          noGravity: true,
-        });
+      if(!fuseLight.intensity || bombMesh===handBombMesh){
+        fuseLight.position.copy(worldTip);
+        fuseLight.intensity = .026 * flicker * urgent;
       }
+      if(waveTime >= (bombMesh.userData.sparkTime || 0)){
+        bombMesh.userData.sparkTime=waveTime+.024;
+        emitFuseSparks(worldTip, fuseLeft<1.2 ? 4 : 2, urgent);
+      }
+      if(waveTime >= (bombMesh.userData.smokeTime || 0)){
+        bombMesh.userData.smokeTime=waveTime+.052;
+        const puff=smokePool[nextPuff++ % smokePool.length];
+        puff.visible=true;
+        puff.position.copy(worldTip);
+        puff.userData.age=0;
+      }
+
     }
   }
 }
 
 function updateBombs(dt) {
+  fuseLight.intensity=0;
+  driftSmoke(dt);
   // Held bomb countdown
   if (state.heldBomb && state.heldBomb.lit) {
     state.heldBomb.fuseLeft -= dt;
@@ -2531,7 +2587,7 @@ function updateBombs(dt) {
       const t = Math.ceil(b.fuseLeft);
       if (t < b.lastTick && t >= 0) {
         b.lastTick = t;
-        sound.playFuseTick(b.fuseLeft < 1.8);
+        sound.playFuseTick(b.fuseLeft < 1.8,b.pos);
       }
       updateFuseVisuals(b.mesh, b.fuseLeft, b.fuseTotal, b.state === 'water');
     }
@@ -2543,7 +2599,7 @@ function updateBombs(dt) {
       b.mesh.rotation.y += b.angVel.y * dt;
       if (b.pos.y <= SEA_Y) {
         b.state = 'water';
-        sound.playSplash(Math.min(1, 0.3 + b.packs * 0.1));
+        sound.playSplash(Math.min(1, 0.3 + b.packs * 0.1),b.pos);
         bursts.push(burst(scene,b.pos,b.packs,true));
         spookFishNear(b.pos, 13 + b.packs * 1.4, 2.2);
         // Visible entry splash ring so players see exact splashdown spot!
@@ -2663,6 +2719,10 @@ function updateEffects(dt) {
       d.vel.y -= 22 * dt;
     } else if (d.mesh.position.y >= SEA_Y) {
       d.life = 0;
+    }
+    if(d.ember){
+      d.mesh.quaternion.setFromUnitVectors(emberUp,emberDirection.copy(d.vel).normalize());
+      d.mesh.scale.y=Math.min(3,d.life*26);
     }
     d.mesh.position.addScaledVector(d.vel, dt);
     d.mesh.rotation.x += d.angVel.x * dt;
@@ -2884,17 +2944,11 @@ function updatePlayer(simDt, realDt) {
     camera.updateProjectionMatrix();
   }
 
-  // Hand bomb pullback, weight tilt & tremor while charging or burning
+  // Only the charge progress moves the held bomb.
   if (handBombMesh) {
     const pRatio = state.charging ? state.chargeTime / DEV_CONFIG.maxChargeTime : 0;
-    const weightFactor = 1 + Math.min(state.heldBomb?.packs || 0, 10) * 0.075;
-    const tremor = (state.charging ? 0.022 * (0.6 + pRatio * 1.1) * weightFactor : 0) + (state.heldBomb?.lit ? 0.018 : 0);
-    handBombMesh.position.set(
-      0.36 + (Math.random() - 0.5) * tremor,
-      -0.34 - pRatio * 0.05 + (Math.random() - 0.5) * tremor,
-      -0.68 + pRatio * 0.14
-    );
-    handBombMesh.rotation.set(0.12 - pRatio * 0.28, -0.35, 0.08 + (Math.random() - 0.5) * tremor * 1.4);
+    handBombMesh.position.set(0.36, -0.34 - pRatio * 0.05, -0.68 + pRatio * 0.14);
+    handBombMesh.rotation.set(0.12 - pRatio * 0.28, -0.35, 0.08);
   }
 
   updateAimPreview();
@@ -3024,7 +3078,7 @@ function animate(now) {
   // Brief impact hit-stop freeze right on explosion detonation
   if (state.hitStopTimer > 0) {
     state.hitStopTimer = Math.max(0, state.hitStopTimer - realDt);
-    renderer.render(scene, camera);
+    lens.render(scene,camera,realDt);
     return;
   }
 
@@ -3055,16 +3109,19 @@ function animate(now) {
   updateFish(simDt);
   updateShark(simDt);
   updateBombs(simDt);
-  const lit=state.heldBomb?.lit?state.heldBomb:activeBombs.find(b=>b.lit&&b.state!=='water');
-  sound.fuse(state.phase==='playing'&&lit,lit?.fuseLeft<1.25);
+  updateEffects(simDt);
+  updatePlayer(simDt, realDt);
+  camera.updateMatrixWorld();
   const submerged=camera.position.y<-.18;
   scene.fog.density=submerged ? 0.036:.013;
   scene.fog.color.setHex(submerged?0x0c6f8a:0x8bd8f5);
-  updateEffects(simDt);
-  updatePlayer(simDt, realDt);
+  const burning=state.heldBomb?.lit ? state.heldBomb : activeBombs.find(b=>b.lit);
+  const lit=state.phase==='playing' ? burning : null;
+  sound.updateMix(camera,lit,state.slowmoTimer>0,submerged);
+  if(lit && lit.state!=='water')sound.fuse(true,lit.fuseLeft<1.25,lit.pos);
   updateHUD();
 
-  renderer.render(scene, camera);
+  lens.render(scene,camera,realDt);
 }
 requestAnimationFrame(animate);
 
@@ -3411,5 +3468,3 @@ devDefaultsBtn.addEventListener('click', () => {
 devConsole.addEventListener('mousedown', (e) => e.stopPropagation());
 devConsole.addEventListener('wheel', (e) => e.stopPropagation());
 populateDevInputs();
-
-

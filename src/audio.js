@@ -1,3 +1,4 @@
+import seaUrl from './sea.wav';
 import {startGroove} from './groove.js';
 // Procedural Web Audio sound engine (zero external assets required)
 class SoundEngine {
@@ -42,6 +43,22 @@ class SoundEngine {
     this.music=ctx.createGain();
     this.duck=ctx.createGain();
     this.fx.connect(limiter);
+    this.world=ctx.createBiquadFilter();
+    this.world.frequency.value=19000;
+    this.world.connect(this.fx);
+    this.echo=ctx.createDelay();
+    this.echo.delayTime.value=.29;
+    this.echoLevel=ctx.createGain();
+    this.echoLevel.gain.value=0;
+    this.world.connect(this.echo).connect(this.echoLevel).connect(this.fx);
+    this.scoreFilter=ctx.createBiquadFilter();
+    this.scoreFilter.frequency.value=17000;
+    this.scoreFilter.connect(this.music);
+    this.tension=ctx.createBiquadFilter();
+    this.tension.type='peaking';
+    this.tension.frequency.value=125;
+    this.tension.connect(this.scoreFilter);
+    this.playAmbience();
     this.music.connect(this.duck).connect(limiter);
     this.fx.gain.value=this.muted?0:1;
     this.music.gain.value=this.quiet?0:1;
@@ -50,19 +67,79 @@ class SoundEngine {
     surf.loop=true;
     const filter=ctx.createBiquadFilter(), volume=ctx.createGain();
     filter.frequency.value=690;
-    volume.gain.value=.066;
+    volume.gain.value=.042;
     const tide=ctx.createOscillator(), depth=ctx.createGain();
     tide.frequency.value=.136;
-    depth.gain.value=.034;
+    depth.gain.value=.019;
     tide.connect(depth).connect(volume.gain);
     tide.start();
-    surf.connect(filter).connect(volume).connect(this.fx);
+    surf.connect(filter).connect(volume).connect(this.world);
     surf.start();
-    startGroove(ctx,this.music,this.noiseBuffer);
+    this.groove=startGroove(ctx,this.tension,this.noiseBuffer);
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden)ctx.suspend();
       else ctx.resume();
     });
+  }
+
+  async playAmbience(){
+    const ctx=this.ctx;
+    try {
+      const response=await fetch(seaUrl);
+      if(!response.ok)throw new Error(response.statusText);
+      const loop=ctx.createBufferSource();
+      loop.buffer=await ctx.decodeAudioData(await response.arrayBuffer());
+      loop.loop=true;
+      const gain=ctx.createGain();
+      gain.gain.setValueAtTime(0,ctx.currentTime);
+      gain.gain.linearRampToValueAtTime(1.65,ctx.currentTime+1);
+      loop.connect(gain).connect(this.world);
+      loop.start();
+      this.sea=loop;
+    } catch(error){
+      console.warn('Sea ambience failed to load',error);
+    }
+  }
+
+  spatial(pos){
+    if(!pos)return this.world;
+    const pan=this.ctx.createPanner();
+    pan.panningModel='HRTF';
+    pan.distanceModel='inverse';
+    pan.refDistance=5;
+    pan.rolloffFactor=.44;
+    pan.positionX.value=pos.x;
+    pan.positionY.value=pos.y;
+    pan.positionZ.value=pos.z;
+    pan.connect(this.world);
+    return pan;
+  }
+
+  updateMix(camera,lit,slow,underwater){
+    if(!this.ctx)return;
+    const {listener,currentTime:now}=this.ctx;
+    const m=camera.matrixWorld.elements;
+    for(const [key,x,y,z] of [
+      ['position',m[12],m[13],m[14]],['forward',-m[8],-m[9],-m[10]],['up',m[4],m[5],m[6]]
+    ]){
+      if(listener[key+'X']){
+        listener[key+'X'].setTargetAtTime(x,now,.016);
+        listener[key+'Y'].setTargetAtTime(y,now,.016);
+        listener[key+'Z'].setTargetAtTime(z,now,.016);
+      }else if(key==='position')listener.setPosition(x,y,z);
+      else if(key==='forward')listener.setOrientation(x,y,z,m[4],m[5],m[6]);
+    }
+    const urgency=lit ? 1-Math.min(1,lit.fuseLeft/lit.fuseTotal) : 0;
+    const nearBlast=lit && lit.fuseLeft<.43;
+    this.slow=slow;
+    this.world.frequency.setTargetAtTime(underwater ? 780 : slow ? 2800 : 19000,now,.11);
+    this.echoLevel.gain.setTargetAtTime(slow ? .24 : .015,now,.11);
+    this.sea?.playbackRate.setTargetAtTime(slow ? .56 : 1,now,.2);
+    this.groove.tempo=slow ? .76 : 1+urgency*.22;
+    this.tension.gain.setTargetAtTime(urgency*6,now,.12);
+    this.scoreFilter.frequency.setTargetAtTime(slow ? 920 : 17000-urgency*14700,now,.15);
+    const level=nearBlast ? .035 : slow ? .24 : 1;
+    this.duck.gain.setTargetAtTime(level,now,level<1 ? .055 : .32);
   }
 
   toggle(music){
@@ -104,10 +181,10 @@ class SoundEngine {
     notes.forEach((n,i)=>this.note(at+i*.102,n,n,.46,.105));
   }
 
-  fuse(active,urgent){
+  fuse(active,urgent,pos){
     if(!this.ctx||!active||this.ctx.currentTime<this.nextFizz)return;
     this.nextFizz=this.ctx.currentTime+.077;
-    this.rush(this.ctx.currentTime,3000+Math.random()*4000,1350,.21,urgent ? 0.098:.055);
+    this.rush(this.ctx.currentTime,3000+Math.random()*4000,1350,.21,urgent ? 0.098:.055,this.spatial(pos));
   }
 
   playClick(freq = 520) {
@@ -140,8 +217,9 @@ class SoundEngine {
     osc.stop(now + 0.11);
   }
 
-  playFuseTick(urgent = false) {
+  playFuseTick(urgent = false, pos) {
     if (!this.ctx) return;
+    const bus=this.spatial(pos);
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -149,7 +227,7 @@ class SoundEngine {
     osc.frequency.setValueAtTime(urgent ? 1280 : 880, now);
     gain.gain.setValueAtTime(urgent ? 0.12 : 0.065, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
-    osc.connect(gain).connect(this.fx);
+    osc.connect(gain).connect(bus);
     osc.start(now);
     osc.stop(now + 0.045);
 
@@ -163,7 +241,7 @@ class SoundEngine {
       const ng = this.ctx.createGain();
       ng.gain.setValueAtTime(0.04, now);
       ng.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-      src.connect(filter).connect(ng).connect(this.fx);
+      src.connect(filter).connect(ng).connect(bus);
       src.start(now);
       src.stop(now + 0.1);
     }
@@ -186,12 +264,13 @@ class SoundEngine {
     src.stop(now + 0.26);
   }
 
-  playSplash(intensity = 0.6) {
+  playSplash(intensity = 0.6, pos) {
     if (!this.ctx || !this.noiseBuffer) return;
+    const bus=this.spatial(pos);
     const ctx = this.ctx;
     const now = ctx.currentTime;
     const lvl = Math.max(0.12, Math.min(1.0, intensity));
-    const jitter = 0.85 + Math.random() * 0.34;
+    const jitter = (0.85 + Math.random() * 0.34) * (this.slow ? .66 : 1);
     const offset = Math.random() * Math.max(0, this.noiseBuffer.duration - 0.7);
 
     // 1. Real water cavity "plop" (short upward chirp, like a bubble closing in water)
@@ -204,7 +283,7 @@ class SoundEngine {
     plopGain.gain.setValueAtTime(0.0001, now);
     plopGain.gain.linearRampToValueAtTime(0.075 * lvl + 0.02, now + 0.008);
     plopGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08 + lvl * 0.05);
-    plopOsc.connect(plopGain).connect(this.fx);
+    plopOsc.connect(plopGain).connect(bus);
     plopOsc.start(now);
     plopOsc.stop(now + 0.16);
 
@@ -220,13 +299,15 @@ class SoundEngine {
     slapGain.gain.setValueAtTime(0.0001, now);
     slapGain.gain.linearRampToValueAtTime(0.11 * lvl + 0.03, now + 0.007);
     slapGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13 + lvl * 0.14);
-    slapSrc.connect(slapBP).connect(slapGain).connect(this.fx);
+    slapSrc.connect(slapBP).connect(slapGain).connect(bus);
     slapSrc.start(now, offset, 0.35);
 
     // 3. Soft spray / foam fizz tail (filtered noise, scales gently with splash size)
-    const tailDur = 0.22 + lvl * 0.38;
+    const tailDur = (0.22 + lvl * 0.38) * (this.slow ? 1.65 : 1);
+
     const tailSrc = ctx.createBufferSource();
     tailSrc.buffer = this.noiseBuffer;
+    if(this.slow)tailSrc.playbackRate.value=.66;
     const tailBP = ctx.createBiquadFilter();
     tailBP.type = 'bandpass';
     tailBP.frequency.setValueAtTime((2400 - lvl * 700) * jitter, now + 0.02);
@@ -236,7 +317,7 @@ class SoundEngine {
     tailGain.gain.setValueAtTime(0.0001, now);
     tailGain.gain.linearRampToValueAtTime(0.055 * lvl + 0.012, now + 0.03);
     tailGain.gain.exponentialRampToValueAtTime(0.0001, now + tailDur);
-    tailSrc.connect(tailBP).connect(tailGain).connect(this.fx);
+    tailSrc.connect(tailBP).connect(tailGain).connect(bus);
     tailSrc.start(now, (offset + 0.4) % (this.noiseBuffer.duration - 0.7), tailDur + 0.05);
 
     // 4. Tiny secondary droplet blips for authentic bubbly water texture
@@ -252,29 +333,26 @@ class SoundEngine {
       dGain.gain.setValueAtTime(0.0001, now + dt);
       dGain.gain.linearRampToValueAtTime(0.022 * lvl + 0.006, now + dt + 0.005);
       dGain.gain.exponentialRampToValueAtTime(0.0001, now + dt + 0.045);
-      dOsc.connect(dGain).connect(this.fx);
+      dOsc.connect(dGain).connect(bus);
       dOsc.start(now + dt);
       dOsc.stop(now + dt + 0.055);
     }
   }
 
-  playExplosion(packs = 1) {
+  playExplosion(packs = 1, pos) {
     if (!this.ctx || !this.noiseBuffer) return;
+    const bus=this.spatial(pos);
     const now = this.ctx.currentTime;
     const scale = packs === 0 ? 0.22 : Math.min(1.6, 0.55 + packs * 0.11);
 
-    this.rush(now,3400,290,.27,.59*scale);
-    this.note(now,196,39,.49,.53*scale);
+    this.rush(now,3400,290,.27,.59*scale,bus);
+    this.note(now,196,39,.49,.53*scale,bus);
     if(packs){
-      const gain=this.duck.gain;
-      gain.cancelScheduledValues(now);
-      gain.setValueAtTime(.16,now);
-      gain.linearRampToValueAtTime(1,now+2.3);
-      this.rush(now+.085,750,230,1.5,.76*scale);
-      this.rush(now+.28,1900,520,1.6,.36*scale);
+      this.rush(now+.085,750,230,1.5,.76*scale,bus);
+      this.rush(now+.28,1900,520,1.6,.36*scale,bus);
       for(let i=0;i<23;i++){
         const hz=160+Math.random()*440;
-        this.note(now+.33+Math.random()*1.72,hz,hz*1.8,.126,.047);
+        this.note(now+.33+Math.random()*1.72,hz,hz*1.8,.126,.047,bus);
       }
     }
     // Sub-bass boom
@@ -285,7 +363,7 @@ class SoundEngine {
     osc.frequency.exponentialRampToValueAtTime(24, now + (packs === 0 ? 0.18 : 1.4));
     og.gain.setValueAtTime(0.55 * scale, now);
     og.gain.exponentialRampToValueAtTime(0.001, now + (packs === 0 ? 0.2 : 1.6));
-    osc.connect(og).connect(this.fx);
+    osc.connect(og).connect(bus);
     osc.start(now);
     osc.stop(now + 1.65);
 
@@ -299,13 +377,14 @@ class SoundEngine {
     const ng = this.ctx.createGain();
     ng.gain.setValueAtTime(0.45 * scale, now);
     ng.gain.exponentialRampToValueAtTime(0.001, now + (packs === 0 ? 0.28 : 2.2));
-    src.connect(filter).connect(ng).connect(this.fx);
+    src.connect(filter).connect(ng).connect(bus);
     src.start(now);
     src.stop(now + 2.3);
   }
 
-  playSharkTaunt() {
+  playSharkTaunt(pos) {
     if (!this.ctx) return;
+    const bus=this.spatial(pos);
     const now = this.ctx.currentTime;
     [92, 98, 92, 98].forEach((freq, i) => {
       const osc = this.ctx.createOscillator();
@@ -317,7 +396,7 @@ class SoundEngine {
       filter.frequency.value = 340;
       gain.gain.setValueAtTime(0.22, now + i * 0.22);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.22 + 0.19);
-      osc.connect(filter).connect(gain).connect(this.fx);
+      osc.connect(filter).connect(gain).connect(bus);
       osc.start(now + i * 0.22);
       osc.stop(now + i * 0.22 + 0.2);
     });
@@ -340,6 +419,7 @@ class SoundEngine {
 
   playBoatShatter() {
     if (!this.ctx || !this.noiseBuffer) return;
+    const bus=this.spatial({x:0,y:.5,z:0});
     const now = this.ctx.currentTime;
     for (let i = 0; i < 4; i++) {
       const src = this.ctx.createBufferSource();
@@ -350,7 +430,7 @@ class SoundEngine {
       const gain = this.ctx.createGain();
       gain.gain.setValueAtTime(0.25, now + i * 0.06);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.32);
-      src.connect(filter).connect(gain).connect(this.fx);
+      src.connect(filter).connect(gain).connect(bus);
       src.start(now + i * 0.06);
       src.stop(now + i * 0.06 + 0.35);
     }
@@ -358,6 +438,7 @@ class SoundEngine {
 
   playHullCreak(intensity = 0.6) {
     if (!this.ctx) return;
+    const bus=this.spatial({x:0,y:.5,z:0});
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -369,7 +450,7 @@ class SoundEngine {
     filter.frequency.value = 210;
     gain.gain.setValueAtTime(0.14 * Math.min(1.4, intensity), now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-    osc.connect(filter).connect(gain).connect(this.fx);
+    osc.connect(filter).connect(gain).connect(bus);
     osc.start(now);
     osc.stop(now + 0.44);
   }
