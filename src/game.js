@@ -912,6 +912,112 @@ const player = {
 const keys = {};
 scene.add(camera);
 
+// Subtle charge trajectory arc & landing ring (helps gauge weight while keeping funny mishaps!)
+const aimGroup = new THREE.Group();
+aimGroup.visible = false;
+const AIM_DOT_COUNT = 16;
+const aimDots = [];
+const aimDotGeo = new THREE.SphereGeometry(0.09, 6, 6);
+for (let i = 0; i < AIM_DOT_COUNT; i++) {
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xffe600,
+    transparent: true,
+    opacity: (1 - i / AIM_DOT_COUNT) * 0.9,
+    depthWrite: false,
+  });
+  const dot = new THREE.Mesh(aimDotGeo, mat);
+  aimDots.push(dot);
+  aimGroup.add(dot);
+}
+const aimRing = new THREE.Mesh(
+  new THREE.RingGeometry(0.55, 0.96, 32),
+  new THREE.MeshBasicMaterial({
+    color: 0xffe600,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  })
+);
+aimRing.rotation.x = -Math.PI / 2;
+const aimInnerDot = new THREE.Mesh(
+  new THREE.CircleGeometry(0.24, 16),
+  new THREE.MeshBasicMaterial({
+    color: 0xffe600,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  })
+);
+aimRing.add(aimInnerDot);
+aimGroup.add(aimRing);
+scene.add(aimGroup);
+
+function updateAimPreview() {
+  if (
+    state.phase !== 'playing' ||
+    state.mode !== 'deck' ||
+    !state.charging ||
+    !state.heldBomb ||
+    state.trackingBomb ||
+    state.trackBlastPos ||
+    state.inWater
+  ) {
+    aimGroup.visible = false;
+    return;
+  }
+
+  const b = state.heldBomb;
+  const power = Math.min(1, state.chargeTime / DEV_CONFIG.maxChargeTime);
+  const weightPenalty = 1.0 - Math.min(b.packs, 10) * 0.044;
+  const speed = (DEV_CONFIG.throwBaseSpeed + power * DEV_CONFIG.throwPowerSpeed) * weightPenalty;
+
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  dir.y = Math.max(dir.y, 0.22);
+  dir.normalize();
+
+  const startPos = camera.position.clone().add(dir.clone().multiplyScalar(0.8));
+  const v0 = dir.multiplyScalar(speed);
+  const g = 18;
+
+  // Solve when parabola hits SEA_Y: startPos.y + v0.y * t - 0.5 * g * t^2 = SEA_Y
+  const disc = v0.y * v0.y + 2 * g * Math.max(0, startPos.y - SEA_Y);
+  const tHit = (v0.y + Math.sqrt(disc)) / g;
+
+  const hitX = startPos.x + v0.x * tHit;
+  const hitZ = startPos.z + v0.z * tHit;
+  const blastR = b.packs === 0 ? 2.2 : DEV_CONFIG.blastBaseRadius + b.packs * DEV_CONFIG.blastRadiusPerPack;
+  const boatDist = Math.hypot(hitX, hitZ);
+  const isDanger = b.packs > 0 && boatDist < Math.max(3.6, blastR * 0.62);
+
+  aimGroup.visible = true;
+  const tint = isDanger ? 0xff2a1a : 0xffe600;
+  for (let i = 0; i < AIM_DOT_COUNT; i++) {
+    // Only draw ~72% of the arc so players still eyeball the final splash!
+    const t = ((i + 1) / (AIM_DOT_COUNT + 1)) * tHit * 0.72;
+    const dot = aimDots[i];
+    dot.position.set(
+      startPos.x + v0.x * t,
+      startPos.y + v0.y * t - 0.5 * g * t * t,
+      startPos.z + v0.z * t
+    );
+    dot.scale.setScalar(0.85 + (1 - i / AIM_DOT_COUNT) * 0.45);
+    dot.material.color.setHex(tint);
+    dot.material.opacity = (1 - (i / AIM_DOT_COUNT) * 0.55) * 0.92;
+  }
+
+  // High-contrast landing ring on water (bright yellow = safe, vivid red = too close to boat!)
+  const pulse = 1 + Math.sin(waveTime * (isDanger ? 14 : 6)) * 0.1;
+  aimRing.position.set(hitX, SEA_Y + 0.24, hitZ);
+  aimRing.scale.setScalar(pulse * (0.95 + Math.min(b.packs, 10) * 0.09));
+  aimRing.material.color.setHex(tint);
+  aimRing.material.opacity = isDanger ? 0.95 : 0.88;
+  aimInnerDot.material.color.setHex(tint);
+  aimInnerDot.material.opacity = isDanger ? 0.85 : 0.75;
+}
+
 function showToast(msg, duration = 2.6) {
   toastEl.textContent = msg;
   toastEl.classList.remove('hidden');
@@ -2479,15 +2585,20 @@ function updatePlayer(simDt, realDt) {
     camera.updateProjectionMatrix();
   }
 
-  // Hand bomb shake while charging or burning
+  // Hand bomb pullback, weight tilt & tremor while charging or burning
   if (handBombMesh) {
-    const tremor = (state.charging ? 0.028 : 0) + (state.heldBomb?.lit ? 0.018 : 0);
+    const pRatio = state.charging ? state.chargeTime / DEV_CONFIG.maxChargeTime : 0;
+    const weightFactor = 1 + Math.min(state.heldBomb?.packs || 0, 10) * 0.075;
+    const tremor = (state.charging ? 0.022 * (0.6 + pRatio * 1.1) * weightFactor : 0) + (state.heldBomb?.lit ? 0.018 : 0);
     handBombMesh.position.set(
       0.36 + (Math.random() - 0.5) * tremor,
-      -0.34 + (Math.random() - 0.5) * tremor,
-      -0.68 + (state.charging ? 0.1 * (state.chargeTime / DEV_CONFIG.maxChargeTime) : 0)
+      -0.34 - pRatio * 0.05 + (Math.random() - 0.5) * tremor,
+      -0.68 + pRatio * 0.14
     );
+    handBombMesh.rotation.set(0.12 - pRatio * 0.28, -0.35, 0.08 + (Math.random() - 0.5) * tremor * 1.4);
   }
+
+  updateAimPreview();
 }
 
 function updateHUD() {
