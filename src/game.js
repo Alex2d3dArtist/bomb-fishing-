@@ -157,7 +157,7 @@ scene.fog = new THREE.FogExp2(0x8bd8f5, 0.013);
 const camera = new THREE.PerspectiveCamera(72, window.innerWidth / window.innerHeight, 0.08, 400);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -171,7 +171,7 @@ scene.add(hemiLight);
 const sunLight = new THREE.DirectionalLight(0xfff4d4, 2.55);
 sunLight.position.set(28, 48, 22);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.mapSize.set(1024, 1024);
 sunLight.shadow.camera.near = 1;
 sunLight.shadow.camera.far = 140;
 sunLight.shadow.camera.left = -35;
@@ -239,7 +239,7 @@ createSkyDome();
 // Transparent Sea Surface & Depth Color Layers
 // ============================================================
 let waterMesh;
-const waterGeo = new THREE.PlaneGeometry(320, 320, 176, 176);
+const waterGeo = new THREE.PlaneGeometry(320, 320, 72, 72);
 waterGeo.rotateX(-Math.PI / 2);
 // Concentrate the grid around the play area, keeping a wide horizon.
 const grid = waterGeo.attributes.position;
