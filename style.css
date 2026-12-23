@@ -954,70 +954,146 @@ body:has(#start-screen:not(.hidden)) #hud {visibility:hidden}
   display:flex;
   align-items:center;
   justify-content:center;
-  background:rgba(3,14,24,.78);
-  backdrop-filter:blur(6px);
-  padding:18px;
+  background:rgba(3,12,20,.82);
+  backdrop-filter:blur(8px);
+  padding:20px;
 }
 .howto-card{
-  width:min(94vw,600px);
-  text-align:left;
-  background:rgba(8,24,38,.96);
-  border:1.5px solid rgba(255,212,59,.45);
-  border-radius:18px;
-  padding:26px 28px;
-  max-height:90vh;
+  width:min(94vw,620px);
+  background:linear-gradient(180deg,rgba(13,30,45,.98),rgba(8,20,31,.98));
+  border:1px solid rgba(255,216,102,.32);
+  border-radius:16px;
+  padding:28px 30px 24px;
+  max-height:92vh;
   overflow-y:auto;
+  box-shadow:0 28px 70px rgba(0,0,0,.62);
 }
-.howto-card h2{font-size:28px;color:#ffd43b;margin-bottom:10px}
-.howto-theme{color:#dfeffc;font-size:14.5px;line-height:1.7;margin-bottom:16px}
-.howto-theme b{color:#ffe08a}
-.howto-steps{display:flex;flex-direction:column;gap:9px;margin-bottom:16px}
-.howto-steps div{
+.howto-head{
+  border-bottom:1px solid rgba(255,255,255,.1);
+  padding-bottom:16px;
+  margin-bottom:18px;
+}
+.howto-kicker{
+  font-size:11px;
+  font-weight:800;
+  letter-spacing:.2em;
+  color:#7ad8ec;
+  margin-bottom:4px;
+}
+.howto-card h2{
+  font-size:30px;
+  font-weight:900;
+  color:#ffd43b;
+  letter-spacing:.03em;
+  margin:0 0 10px;
+  line-height:1.15;
+}
+.howto-theme{
+  color:#d7e7f4;
+  font-size:14.5px;
+  line-height:1.7;
+  margin:0;
+}
+.howto-theme b{color:#ffe082;font-weight:800}
+
+.howto-steps{
+  list-style:none;
+  margin:0 0 18px;
+  padding:0;
   display:flex;
-  align-items:flex-start;
+  flex-direction:column;
   gap:10px;
-  background:rgba(255,255,255,.05);
-  border-radius:10px;
-  padding:9px 12px;
-  font-size:13.5px;
-  line-height:1.55;
-  color:#e9f4fc;
 }
-.howto-steps span{
-  flex:0 0 22px;
-  height:22px;
-  border-radius:50%;
+.howto-steps li{
+  display:grid;
+  grid-template-columns:28px 1fr;
+  gap:14px;
+  align-items:start;
+  background:rgba(255,255,255,.045);
+  border:1px solid rgba(255,255,255,.06);
+  border-radius:12px;
+  padding:12px 15px;
+}
+.step-num{
+  width:28px;
+  height:28px;
+  border-radius:8px;
   background:#ffcd42;
   color:#102231;
   font-weight:900;
-  font-size:12px;
+  font-size:13px;
   display:flex;
   align-items:center;
   justify-content:center;
   margin-top:1px;
 }
-.howto-steps b{color:#ffe28a}
-.howto-keys{
-  display:flex;
-  flex-wrap:wrap;
-  gap:8px 16px;
-  font-size:12.5px;
-  color:#bdd7e8;
-  margin-bottom:18px;
+.step-body strong{
+  display:block;
+  font-size:14.5px;
+  font-weight:800;
+  color:#fff2cc;
+  margin-bottom:3px;
 }
-.howto-keys b{color:#ffd43b}
+.step-body p{
+  margin:0;
+  font-size:13.5px;
+  line-height:1.6;
+  color:#c8dce9;
+}
+.step-body b{color:#ffd970;font-weight:800}
+
+.howto-card kbd{
+  display:inline-block;
+  padding:1px 7px;
+  margin:0 1px;
+  border-radius:5px;
+  background:rgba(255,255,255,.11);
+  border:1px solid rgba(255,255,255,.26);
+  border-bottom-width:2px;
+  color:#fff7d6;
+  font-family:inherit;
+  font-size:12px;
+  font-weight:800;
+  line-height:1.45;
+  vertical-align:baseline;
+  white-space:nowrap;
+}
+
+.howto-keys{
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:8px;
+  padding:12px 0 18px;
+  border-top:1px solid rgba(255,255,255,.1);
+}
+.howto-keys div{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:4px;
+  text-align:center;
+  font-size:12px;
+  color:#9fc0d6;
+}
+@media(max-width:540px){
+  .howto-keys{grid-template-columns:repeat(2,1fr)}
+}
+
 #howto-close-btn{
   width:100%;
   background:#ffcd42;
   color:#132636;
   border:none;
   border-radius:10px;
-  padding:12px;
+  padding:13px;
   font-size:15px;
   font-weight:900;
   cursor:pointer;
+  box-shadow:0 4px 0 #b86217;
+  transition:transform .1s ease,background .15s ease;
 }
-#howto-close-btn:hover{background:#ffe57d}
+#howto-close-btn:hover{background:#ffe27a;transform:translateY(-1px)}
+#howto-close-btn:active{transform:translateY(1px)}
 
 #hud-score{color:#ffd456}
 .hud-panel{background:#042338c9}

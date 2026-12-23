@@ -960,70 +960,146 @@ body:has(#start-screen:not(.hidden)) #hud {visibility:hidden}
   display:flex;
   align-items:center;
   justify-content:center;
-  background:rgba(3,14,24,.78);
-  backdrop-filter:blur(6px);
-  padding:18px;
+  background:rgba(3,12,20,.82);
+  backdrop-filter:blur(8px);
+  padding:20px;
 }
 .howto-card{
-  width:min(94vw,600px);
-  text-align:left;
-  background:rgba(8,24,38,.96);
-  border:1.5px solid rgba(255,212,59,.45);
-  border-radius:18px;
-  padding:26px 28px;
-  max-height:90vh;
+  width:min(94vw,620px);
+  background:linear-gradient(180deg,rgba(13,30,45,.98),rgba(8,20,31,.98));
+  border:1px solid rgba(255,216,102,.32);
+  border-radius:16px;
+  padding:28px 30px 24px;
+  max-height:92vh;
   overflow-y:auto;
+  box-shadow:0 28px 70px rgba(0,0,0,.62);
 }
-.howto-card h2{font-size:28px;color:#ffd43b;margin-bottom:10px}
-.howto-theme{color:#dfeffc;font-size:14.5px;line-height:1.7;margin-bottom:16px}
-.howto-theme b{color:#ffe08a}
-.howto-steps{display:flex;flex-direction:column;gap:9px;margin-bottom:16px}
-.howto-steps div{
+.howto-head{
+  border-bottom:1px solid rgba(255,255,255,.1);
+  padding-bottom:16px;
+  margin-bottom:18px;
+}
+.howto-kicker{
+  font-size:11px;
+  font-weight:800;
+  letter-spacing:.2em;
+  color:#7ad8ec;
+  margin-bottom:4px;
+}
+.howto-card h2{
+  font-size:30px;
+  font-weight:900;
+  color:#ffd43b;
+  letter-spacing:.03em;
+  margin:0 0 10px;
+  line-height:1.15;
+}
+.howto-theme{
+  color:#d7e7f4;
+  font-size:14.5px;
+  line-height:1.7;
+  margin:0;
+}
+.howto-theme b{color:#ffe082;font-weight:800}
+
+.howto-steps{
+  list-style:none;
+  margin:0 0 18px;
+  padding:0;
   display:flex;
-  align-items:flex-start;
+  flex-direction:column;
   gap:10px;
-  background:rgba(255,255,255,.05);
-  border-radius:10px;
-  padding:9px 12px;
-  font-size:13.5px;
-  line-height:1.55;
-  color:#e9f4fc;
 }
-.howto-steps span{
-  flex:0 0 22px;
-  height:22px;
-  border-radius:50%;
+.howto-steps li{
+  display:grid;
+  grid-template-columns:28px 1fr;
+  gap:14px;
+  align-items:start;
+  background:rgba(255,255,255,.045);
+  border:1px solid rgba(255,255,255,.06);
+  border-radius:12px;
+  padding:12px 15px;
+}
+.step-num{
+  width:28px;
+  height:28px;
+  border-radius:8px;
   background:#ffcd42;
   color:#102231;
   font-weight:900;
-  font-size:12px;
+  font-size:13px;
   display:flex;
   align-items:center;
   justify-content:center;
   margin-top:1px;
 }
-.howto-steps b{color:#ffe28a}
-.howto-keys{
-  display:flex;
-  flex-wrap:wrap;
-  gap:8px 16px;
-  font-size:12.5px;
-  color:#bdd7e8;
-  margin-bottom:18px;
+.step-body strong{
+  display:block;
+  font-size:14.5px;
+  font-weight:800;
+  color:#fff2cc;
+  margin-bottom:3px;
 }
-.howto-keys b{color:#ffd43b}
+.step-body p{
+  margin:0;
+  font-size:13.5px;
+  line-height:1.6;
+  color:#c8dce9;
+}
+.step-body b{color:#ffd970;font-weight:800}
+
+.howto-card kbd{
+  display:inline-block;
+  padding:1px 7px;
+  margin:0 1px;
+  border-radius:5px;
+  background:rgba(255,255,255,.11);
+  border:1px solid rgba(255,255,255,.26);
+  border-bottom-width:2px;
+  color:#fff7d6;
+  font-family:inherit;
+  font-size:12px;
+  font-weight:800;
+  line-height:1.45;
+  vertical-align:baseline;
+  white-space:nowrap;
+}
+
+.howto-keys{
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:8px;
+  padding:12px 0 18px;
+  border-top:1px solid rgba(255,255,255,.1);
+}
+.howto-keys div{
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:4px;
+  text-align:center;
+  font-size:12px;
+  color:#9fc0d6;
+}
+@media(max-width:540px){
+  .howto-keys{grid-template-columns:repeat(2,1fr)}
+}
+
 #howto-close-btn{
   width:100%;
   background:#ffcd42;
   color:#132636;
   border:none;
   border-radius:10px;
-  padding:12px;
+  padding:13px;
   font-size:15px;
   font-weight:900;
   cursor:pointer;
+  box-shadow:0 4px 0 #b86217;
+  transition:transform .1s ease,background .15s ease;
 }
-#howto-close-btn:hover{background:#ffe57d}
+#howto-close-btn:hover{background:#ffe27a;transform:translateY(-1px)}
+#howto-close-btn:active{transform:translateY(1px)}
 
 #hud-score{color:#ffd456}
 .hud-panel{background:#042338c9}
@@ -1216,26 +1292,62 @@ body:has(#start-screen:not(.hidden)) #hud {visibility:hidden}
 
   <!-- How to Play Modal -->
   <div id="howto-screen" class="hidden">
-    <div class="card howto-card">
-      <h2>怎麼玩</h2>
-      <p class="howto-theme">
-        站在這艘曬到脫漆的老漁船上，你只有 <b>10 包炸藥</b> 與 <b>5 條引信</b>。
-        沒有倒數數字，一切靠肉眼盯著燃燒的引信繩、算準重量與水深，
-        炸翻沙丁魚、鮪魚、翻車魚、大白鯊，甚至把沉在海底的馬桶跟橡膠鴨全炸浮上來！
-      </p>
-      <div class="howto-steps">
-        <div><span>1</span><b>組裝</b>：對著工作台按 <b>F</b>，自由搭配引信長度與炸藥包數（可預製 5 顆放桌上）。</div>
-        <div><span>2</span><b>點火</b>：對著炸彈按 <b>F</b> 拿起，按 <b>E</b> 點燃（一旦點火就<b>無法熄滅</b>）。</div>
-        <div><span>3</span><b>投擲</b>：長按<b>滑鼠左鍵</b>蓄力（亮黃＝安全、紅＝太近會炸船！），右鍵可取消蓄力但引信照燒。</div>
-        <div><span>4</span><b>觀賞</b>：丟出後自動第三身追蹤慢動作爆炸，按 <b>Space</b> 返回甲板；也可用船邊<b>潛望鏡（F）</b>與 <b>W/S</b> 看水下深度。</div>
-        <div><span>5</span><b>結算</b>：5 條引信用光後，空手到船尾<b>船舵按 F</b> 撤離結算收據。</div>
+    <div class="howto-card">
+      <div class="howto-head">
+        <div class="howto-kicker">HOW TO PLAY</div>
+        <h2>怎麼玩</h2>
+        <p class="howto-theme">
+          站在老漁船上，帶著 <b>10 包炸藥</b> 與 <b>5 條引信</b>，
+          靠肉眼盯著燃燒的引信繩、算準重量與水深，
+          炸翻整片魚群、大白鯊與沉在海底的馬桶和橡膠鴨！
+        </p>
       </div>
+
+      <ol class="howto-steps">
+        <li>
+          <span class="step-num">1</span>
+          <div class="step-body">
+            <strong>組裝炸彈</strong>
+            <p>對著工作台按 <kbd>F</kbd>，自由搭配引信長度與炸藥包數，最多可預製 5 顆放桌上。</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">2</span>
+          <div class="step-body">
+            <strong>拿起與點火</strong>
+            <p>對著炸彈按 <kbd>F</kbd> 拿起，按 <kbd>E</kbd> 點燃引信（一旦點火就無法熄滅）。</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">3</span>
+          <div class="step-body">
+            <strong>蓄力投擲</strong>
+            <p>長按 <kbd>左鍵</kbd> 蓄力（<b>黃圈</b>安全、<b>紅圈</b>會炸船），<kbd>右鍵</kbd> 可取消蓄力但引信照燒。</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">4</span>
+          <div class="step-body">
+            <strong>慢動作觀賞與潛望鏡</strong>
+            <p>丟出後自動追蹤爆炸，按 <kbd>Space</kbd> 返回甲板；船邊潛望鏡按 <kbd>F</kbd> 進入並用 <kbd>W</kbd>/<kbd>S</kbd> 升降。</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">5</span>
+          <div class="step-body">
+            <strong>返航結算</strong>
+            <p>5 條引信用光後，空手到船尾<b>船舵</b>按 <kbd>F</kbd> 撤離並查看收據。</p>
+          </div>
+        </li>
+      </ol>
+
       <div class="howto-keys">
-        <span><b>WASD</b> 移動／潛望鏡升降</span>
-        <span><b>G</b> 安全放下</span>
-        <span><b>M / N</b> 音樂／音效</span>
-        <span><b>R</b> 快速重開</span>
+        <div><kbd>WASD</kbd><span>移動／升降</span></div>
+        <div><kbd>G</kbd><span>安全放下</span></div>
+        <div><kbd>M</kbd> / <kbd>N</kbd><span>音樂／音效</span></div>
+        <div><kbd>R</kbd><span>快速重開</span></div>
       </div>
+
       <button type="button" id="howto-close-btn">知道了，回首頁</button>
     </div>
   </div>

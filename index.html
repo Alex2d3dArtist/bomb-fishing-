@@ -198,26 +198,62 @@
 
   <!-- How to Play Modal -->
   <div id="howto-screen" class="hidden">
-    <div class="card howto-card">
-      <h2>怎麼玩</h2>
-      <p class="howto-theme">
-        站在這艘曬到脫漆的老漁船上，你只有 <b>10 包炸藥</b> 與 <b>5 條引信</b>。
-        沒有倒數數字，一切靠肉眼盯著燃燒的引信繩、算準重量與水深，
-        炸翻沙丁魚、鮪魚、翻車魚、大白鯊，甚至把沉在海底的馬桶跟橡膠鴨全炸浮上來！
-      </p>
-      <div class="howto-steps">
-        <div><span>1</span><b>組裝</b>：對著工作台按 <b>F</b>，自由搭配引信長度與炸藥包數（可預製 5 顆放桌上）。</div>
-        <div><span>2</span><b>點火</b>：對著炸彈按 <b>F</b> 拿起，按 <b>E</b> 點燃（一旦點火就<b>無法熄滅</b>）。</div>
-        <div><span>3</span><b>投擲</b>：長按<b>滑鼠左鍵</b>蓄力（亮黃＝安全、紅＝太近會炸船！），右鍵可取消蓄力但引信照燒。</div>
-        <div><span>4</span><b>觀賞</b>：丟出後自動第三身追蹤慢動作爆炸，按 <b>Space</b> 返回甲板；也可用船邊<b>潛望鏡（F）</b>與 <b>W/S</b> 看水下深度。</div>
-        <div><span>5</span><b>結算</b>：5 條引信用光後，空手到船尾<b>船舵按 F</b> 撤離結算收據。</div>
+    <div class="howto-card">
+      <div class="howto-head">
+        <div class="howto-kicker">HOW TO PLAY</div>
+        <h2>怎麼玩</h2>
+        <p class="howto-theme">
+          站在老漁船上，帶著 <b>10 包炸藥</b> 與 <b>5 條引信</b>，
+          靠肉眼盯著燃燒的引信繩、算準重量與水深，
+          炸翻整片魚群、大白鯊與沉在海底的馬桶和橡膠鴨！
+        </p>
       </div>
+
+      <ol class="howto-steps">
+        <li>
+          <span class="step-num">1</span>
+          <div class="step-body">
+            <strong>組裝炸彈</strong>
+            <p>對著工作台按 <kbd>F</kbd>，自由搭配引信長度與炸藥包數，最多可預製 5 顆放桌上。</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">2</span>
+          <div class="step-body">
+            <strong>拿起與點火</strong>
+            <p>對著炸彈按 <kbd>F</kbd> 拿起，按 <kbd>E</kbd> 點燃引信（一旦點火就無法熄滅）。</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">3</span>
+          <div class="step-body">
+            <strong>蓄力投擲</strong>
+            <p>長按 <kbd>左鍵</kbd> 蓄力（<b>黃圈</b>安全、<b>紅圈</b>會炸船），<kbd>右鍵</kbd> 可取消蓄力但引信照燒。</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">4</span>
+          <div class="step-body">
+            <strong>慢動作觀賞與潛望鏡</strong>
+            <p>丟出後自動追蹤爆炸，按 <kbd>Space</kbd> 返回甲板；船邊潛望鏡按 <kbd>F</kbd> 進入並用 <kbd>W</kbd>/<kbd>S</kbd> 升降。</p>
+          </div>
+        </li>
+        <li>
+          <span class="step-num">5</span>
+          <div class="step-body">
+            <strong>返航結算</strong>
+            <p>5 條引信用光後，空手到船尾<b>船舵</b>按 <kbd>F</kbd> 撤離並查看收據。</p>
+          </div>
+        </li>
+      </ol>
+
       <div class="howto-keys">
-        <span><b>WASD</b> 移動／潛望鏡升降</span>
-        <span><b>G</b> 安全放下</span>
-        <span><b>M / N</b> 音樂／音效</span>
-        <span><b>R</b> 快速重開</span>
+        <div><kbd>WASD</kbd><span>移動／升降</span></div>
+        <div><kbd>G</kbd><span>安全放下</span></div>
+        <div><kbd>M</kbd> / <kbd>N</kbd><span>音樂／音效</span></div>
+        <div><kbd>R</kbd><span>快速重開</span></div>
       </div>
+
       <button type="button" id="howto-close-btn">知道了，回首頁</button>
     </div>
   </div>
