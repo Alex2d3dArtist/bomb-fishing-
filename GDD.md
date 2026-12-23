@@ -215,3 +215,11 @@ flowchart LR
 * **開放式木箱**：以 5 片薄 `BoxCollider`（底＋四面牆）組成，專門用來堆放炸彈、臭魚餌、死魚與戰利品。
 * **彈性抓取（Spring Drag）**：在 `FixedUpdate()` 以 `rb.linearVelocity = (targetPos - rb.position) * springStrength` 拉動物品（不直接硬改 `transform.position`），讓物品撞牆、撞箱邊時自然翻滾與卡住。
 * **搖晃掉出效果**：船隻採用 Kinematic `Rigidbody`（`MovePosition` / `MoveRotation`）或局部傾斜離心力，搭配低彈性 `PhysicsMaterial`（`bounciness: 0.05–0.1`、`friction: 0.4–0.6`），實現「**船一急轉彎，整箱炸彈跟魚餌稀哩嘩啦滾滿甲板甚至掉進海裡**」的爆笑物理效果。
+
+### 11.6 海面與物件交界白沫（水體表現升級路線）
+* **Web 原型（目前採用方案 B — 假白沫波紋）**：
+  * **船身接觸白沫**：在海面 shader（`src/surf.js`）以船體矩形 SDF 距離 + 噪聲 + `sin` 波紋繪製動態白沫，幾乎零效能損耗。
+  * **落水／浮出波紋圈**：沿用 `shockRings` 圓環擴散系統，魚、彩蛋落水與浮出時依體型產生白色淡出漣漪圈。
+* **Unity 正式版（預計升級方案 A — 深度交界白沫 / Depth-based Intersection Foam）**：
+  * 啟用 URP Camera Depth Texture（深度貼圖），在 Shader Graph 內以「場景深度 − 水面深度」自動計算**所有與水面交界的物體**（船體、浮魚、鯊魚、木箱、馬桶、橡膠鴨、落海玩家）的即時白沫交界線。
+  * 搭配動態法線與泡沫噪聲貼圖，讓漂浮物隨浪起伏時白沫邊緣自然貼合與消散，免去手動維護各物件波紋圈。

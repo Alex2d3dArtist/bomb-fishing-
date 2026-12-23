@@ -1958,6 +1958,56 @@ function bounceOffBoatHull(pos, vel, radius = 0.6, horizontalOnly = false) {
 
 const _fishTmpLook = new THREE.Vector3();
 
+function spawnWaterRipple(x, z, innerR = 0.28, expand = 3.2, life = 1.15, opacity = 0.62) {
+  if (shockRings.length >= 36) return;
+  const geo = new THREE.RingGeometry(innerR, innerR + 0.14, 24);
+  const mat = new THREE.MeshBasicMaterial({
+    color: 0xf4fcff,
+    transparent: true,
+    opacity,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.set(x, SEA_Y + 0.04, z);
+  scene.add(mesh);
+  shockRings.push({ mesh, life, maxLife: life, expand, baseOpacity: opacity });
+}
+
+const FISH_WATER_PHYS = {
+  sardine: { entryY: 0.30, dragY: 0.04, dragXZ: 0.14, dragAng: 0.10, buoyancy: 8.6, maxDepth: 1.5, rollRate: 2.8, wobble: 0.0, bubbles: 2 },
+  tuna:    { entryY: 0.45, dragY: 0.09, dragXZ: 0.22, dragAng: 0.16, buoyancy: 5.2, maxDepth: 3.2, rollRate: 1.8, wobble: 0.25, bubbles: 4 },
+  sunfish: { entryY: 0.58, dragY: 0.16, dragXZ: 0.34, dragAng: 0.28, buoyancy: 3.0, maxDepth: 5.2, rollRate: 0.95, wobble: 0.65, bubbles: 7 },
+};
+
+function spawnSplashBubbles(pos, count, scale = 1.0) {
+  for (let i = 0; i < count; i++) {
+    if (debris.length >= 195) break;
+    const b = new THREE.Mesh(bubbleGeo, bubbleMat);
+    const s = (0.45 + Math.random() * 0.75) * scale;
+    b.scale.setScalar(s);
+    b.position.set(
+      pos.x + (Math.random() - 0.5) * 0.55 * scale,
+      Math.min(SEA_Y - 0.08, pos.y + (Math.random() - 0.5) * 0.25),
+      pos.z + (Math.random() - 0.5) * 0.55 * scale
+    );
+    scene.add(b);
+    debris.push({
+      mesh: b,
+      vel: new THREE.Vector3(
+        (Math.random() - 0.5) * 1.1,
+        1.6 + Math.random() * 2.2,
+        (Math.random() - 0.5) * 1.1
+      ),
+      angVel: new THREE.Vector3(),
+      life: 0.35 + Math.random() * 0.45,
+      buoyant: false,
+      noGravity: true,
+    });
+  }
+}
+
 function fishBodyRadius(species) {
   return species === 'sunfish' ? 1.55 : species === 'tuna' ? 0.95 : 0.45;
 }
@@ -1987,29 +2037,41 @@ function updateFish(dt) {
       }
 
       if (f.submerged) {
-        // Plunge underwater with strong drag, then gently buoy back up to the surface!
-        const dragY = Math.pow(0.08, dt);
-        const dragXZ = Math.pow(0.2, dt);
-        const dragAng = Math.pow(0.14, dt);
-        f.vel.y = f.vel.y * dragY + 5.8 * dt;
+        // Species-tuned fake water physics: sardines pop up fast, sunfish plunge deep & wobble slowly!
+        const wp = FISH_WATER_PHYS[f.species] || FISH_WATER_PHYS.tuna;
+        const dragY = Math.pow(wp.dragY, dt);
+        const dragXZ = Math.pow(wp.dragXZ, dt);
+        const dragAng = Math.pow(wp.dragAng, dt);
+        f.vel.y = f.vel.y * dragY + wp.buoyancy * dt;
         f.vel.x *= dragXZ;
         f.vel.z *= dragXZ;
+        if (wp.wobble > 0) {
+          // Gentle falling-leaf / heavy-slab sway while rising
+          f.vel.x += Math.sin(waveTime * 2.3 + f.floatPhase) * wp.wobble * dt;
+          f.vel.z += Math.cos(waveTime * 1.9 + f.floatPhase) * wp.wobble * dt;
+        }
         f.angVel.multiplyScalar(dragAng);
         f.pos.addScaledVector(f.vel, dt);
-        if (f.pos.y < SEA_Y - 3.2) {
-          f.pos.y = SEA_Y - 3.2;
+        if (f.pos.y < SEA_Y - wp.maxDepth) {
+          f.pos.y = SEA_Y - wp.maxDepth;
           if (f.vel.y < 0) f.vel.y *= 0.2;
+        }
+        // Subtle bubble trail while plunging fast underwater
+        if (f.vel.y < -0.9 && Math.random() < (f.species === 'sunfish' ? 10 : 5) * dt) {
+          spawnSplashBubbles(f.pos, 1, f.species === 'sunfish' ? 1.25 : f.species === 'tuna' ? 0.9 : 0.65);
         }
         bounceOffBoatHull(f.pos, f.vel, hullPad, false);
         f.mesh.rotation.x += f.angVel.x * dt;
         f.mesh.rotation.y += f.angVel.y * dt;
-        f.mesh.rotation.z = THREE.MathUtils.lerp(f.mesh.rotation.z, f.floatRoll, Math.min(1, 1.8 * dt));
-        f.mesh.rotation.x = THREE.MathUtils.lerp(f.mesh.rotation.x, 0, Math.min(1, 1.5 * dt));
+        f.mesh.rotation.z = THREE.MathUtils.lerp(f.mesh.rotation.z, f.floatRoll, Math.min(1, wp.rollRate * dt));
+        f.mesh.rotation.x = THREE.MathUtils.lerp(f.mesh.rotation.x, 0, Math.min(1, wp.rollRate * 0.85 * dt));
         f.mesh.position.copy(f.pos);
         poseSwimmer(f.mesh, 'float', waveTime, f.phase, dt, f.bend);
         if (f.vel.y >= 0 && f.pos.y >= SEA_Y - 0.08) {
           f.floating = true;
           f.vel.y = 0;
+          const ripScale = f.species === 'sunfish' ? 1.55 : f.species === 'tuna' ? 1.0 : 0.65;
+          spawnWaterRipple(f.pos.x, f.pos.z, 0.22 * ripScale, 2.2 * ripScale, 0.95, 0.42);
         }
         continue;
       }
@@ -2040,16 +2102,20 @@ function updateFish(dt) {
         f.angVel.multiplyScalar(0.2);
       } else if (f.pos.y <= SEA_Y + 0.05 && f.vel.y <= 1.2) {
         // Enter the water smoothly instead of bouncing off a hard floor!
+        const wp = FISH_WATER_PHYS[f.species] || FISH_WATER_PHYS.tuna;
         f.submerged = true;
         if(f.pos.y>-.95 && waveTime>lastLanding+.12){
           lastLanding=waveTime;
-          sound.playSplash(.24);
+          sound.playSplash(f.species === 'sunfish' ? 0.55 : f.species === 'tuna' ? 0.36 : 0.22);
           bursts.push(burst(scene,f.pos,0,true));
         }
+        spawnSplashBubbles(f.pos, wp.bubbles, f.species === 'sunfish' ? 1.5 : f.species === 'tuna' ? 1.0 : 0.7);
+        const ripScale = f.species === 'sunfish' ? 1.8 : f.species === 'tuna' ? 1.15 : 0.72;
+        spawnWaterRipple(f.pos.x, f.pos.z, 0.26 * ripScale, 3.6 * ripScale, 1.15, f.species === 'sunfish' ? 0.72 : 0.55);
         f.floatPhase = Math.random() * Math.PI * 2;
         f.floatRoll = (Math.random() < 0.5 ? 1 : -1) * (Math.PI * 0.52 + (Math.random() - 0.5) * 0.45);
         if (f.bend) f.bend.floatSign = Math.sin(f.floatRoll) >= 0 ? 1 : -1;
-        f.vel.y *= 0.42;
+        f.vel.y *= wp.entryY;
         f.vel.x *= 0.65;
         f.vel.z *= 0.65;
         f.angVel.multiplyScalar(0.55);
@@ -2573,7 +2639,7 @@ function updateEffects(dt) {
     const t = 1 - r.life / r.maxLife;
     const ease = 1 - Math.pow(1 - t, 3);
     r.mesh.scale.setScalar(1 + ease * r.expand);
-    r.mesh.material.opacity = Math.max(0, 0.9 * (1 - t));
+    r.mesh.material.opacity = Math.max(0, (r.baseOpacity ?? 0.9) * (1 - t));
     if (r.life <= 0) {
       removeRing(r.mesh);
       shockRings.splice(i, 1);
@@ -2645,6 +2711,7 @@ function updateEffects(dt) {
     if (e.mesh.position.y <= SEA_Y + 0.2 && e.vel.y <= 0.5) {
       e.floating = true;
       e.vel.y = 0;
+      spawnWaterRipple(e.mesh.position.x, e.mesh.position.z, 0.45, 5.2, 1.35, 0.75);
     }
   }
 
