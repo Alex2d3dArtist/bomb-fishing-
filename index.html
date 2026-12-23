@@ -41,8 +41,8 @@
     </div>
     <div class="periscope-readout">
       <div class="readout-label">潛望鏡水深</div>
-      <div class="readout-value" id="periscope-depth">6.5m</div>
-      <div class="readout-sub">按 <b>F</b> 返回甲板 · <b>W/S</b> 上下移動 · 滑鼠轉動視野</div>
+      <div class="readout-value" id="periscope-depth">2.5m</div>
+      <div class="readout-sub"><b>F</b> 返回 · <b>W/S</b> 升降 · 滑鼠轉向</div>
     </div>
   </div>
 
@@ -75,8 +75,8 @@
 
     <!-- Handheld bomb status & charge bar -->
     <div id="held-panel" class="hidden">
-      <div id="held-info">手持：0 包 · 1s 引信</div>
-      <div id="fuse-status">按 <b>E</b> 點燃引信 · 按 <b>G</b> 放回甲板</div>
+      <div id="held-info">0 包 · 1s 引信</div>
+      <div id="fuse-status"><b>E</b> 點火 · <b>G</b> 放下</div>
       <div id="charge-bar-wrap" class="hidden">
         <div id="charge-bar-fill"></div>
         <span id="charge-label">蓄力 0%</span>
@@ -87,7 +87,7 @@
     <div id="workbench-ui" class="hidden">
       <div class="wb-title">炸彈工作台</div>
       <div class="wb-row">
-        <span class="wb-label">引信長度（Fuse）</span>
+        <span class="wb-label">引信長度</span>
         <div class="wb-ctrl">
           <button type="button" class="wb-btn" id="wb-fuse-minus">−</button>
           <b id="wb-fuse">1 秒</b>
@@ -103,10 +103,10 @@
         </div>
       </div>
       <div class="wb-actions">
-        <button type="button" class="wb-action-primary" id="wb-craft-btn">製作並放上桌（F）</button>
+        <button type="button" class="wb-action-primary" id="wb-craft-btn">製作（F）</button>
         <button type="button" class="wb-action-secondary" id="wb-exit-btn">離開（Esc）</button>
       </div>
-      <div class="wb-hint">可直接用滑鼠點擊調整 · 也支援方向鍵與滾輪</div>
+      <div class="wb-hint">滾輪／方向鍵亦可調整</div>
     </div>
 
     <!-- Developer Console Toggle Button -->
@@ -161,16 +161,16 @@
 
     <!-- Subtle bottom keybind bar -->
     <div id="controls-bar">
-      <span><b>WASD</b> 移動／潛望鏡升降</span>
-      <span><b>F</b> 互動／拾取</span>
-      <span><b>G</b> 放下炸彈</span>
-      <span><b>E</b> 點燃</span>
+      <span><b>WASD</b> 移動</span>
+      <span><b>F</b> 互動</span>
+      <span><b>E</b> 點火</span>
       <span><b>左鍵</b> 蓄力丟</span>
-      <span><b>右鍵</b> 取消蓄力</span>
-      <span><b>Space</b> 結束追蹤</span>
-      <span><b>M</b> 音樂　<b>N</b> 音效</span>
+      <span><b>G</b> 放下</span>
       <span><b>R</b> 重開</span>
     </div>
+
+    <!-- Notice when all 5 fuses are used -->
+    <div id="return-notice" class="hidden">引信全部用光！回船尾<b>船舵</b>按 <b>F</b> 結算戰果</div>
 
     <!-- Floating bomb-tracking camera badge -->
     <div id="track-badge" class="hidden"><b>Space</b> 返回甲板　·　滑鼠環視</div>
@@ -187,14 +187,38 @@
     <div class="card">
       <div class="kicker">★　BOMB FISHING　/　3D</div>
       <h1>炸魚<span>大作戰</span></h1>
-      <p class="subtitle">帶上 10 包炸藥、5 條引信，滿載而歸！</p>
-      <div class="start-tips">
-        <div><b>F</b> 使用工作台、製作、拿起炸彈</div>
-        <div><b>E</b> 點火後按住左鍵蓄力，放開投擲</div>
-        <div><b>Space</b> 退出追蹤，回船尾按 F 結算</div>
+      <p class="subtitle">10 包炸藥、5 條盤繞引信，把整片海的魚跟垃圾一起炸上天！</p>
+      <div class="start-actions">
+        <button id="start-btn">開始出海　▶</button>
+        <button type="button" id="howto-btn">怎麼玩</button>
       </div>
-      <button id="start-btn">開始出海　▶</button>
-      <div class="mix">M　音樂　　N　音效</div>
+      <div class="mix">M 音樂　·　N 音效　·　~ 控制台</div>
+    </div>
+  </div>
+
+  <!-- How to Play Modal -->
+  <div id="howto-screen" class="hidden">
+    <div class="card howto-card">
+      <h2>怎麼玩</h2>
+      <p class="howto-theme">
+        站在這艘曬到脫漆的老漁船上，你只有 <b>10 包炸藥</b> 與 <b>5 條引信</b>。
+        沒有倒數數字，一切靠肉眼盯著燃燒的引信繩、算準重量與水深，
+        炸翻沙丁魚、鮪魚、翻車魚、大白鯊，甚至把沉在海底的馬桶跟橡膠鴨全炸浮上來！
+      </p>
+      <div class="howto-steps">
+        <div><span>1</span><b>組裝</b>：對著工作台按 <b>F</b>，自由搭配引信長度與炸藥包數（可預製 5 顆放桌上）。</div>
+        <div><span>2</span><b>點火</b>：對著炸彈按 <b>F</b> 拿起，按 <b>E</b> 點燃（一旦點火就<b>無法熄滅</b>）。</div>
+        <div><span>3</span><b>投擲</b>：長按<b>滑鼠左鍵</b>蓄力（亮黃＝安全、紅＝太近會炸船！），右鍵可取消蓄力但引信照燒。</div>
+        <div><span>4</span><b>觀賞</b>：丟出後自動第三身追蹤慢動作爆炸，按 <b>Space</b> 返回甲板；也可用船邊<b>潛望鏡（F）</b>與 <b>W/S</b> 看水下深度。</div>
+        <div><span>5</span><b>結算</b>：5 條引信用光後，空手到船尾<b>船舵按 F</b> 撤離結算收據。</div>
+      </div>
+      <div class="howto-keys">
+        <span><b>WASD</b> 移動／潛望鏡升降</span>
+        <span><b>G</b> 安全放下</span>
+        <span><b>M / N</b> 音樂／音效</span>
+        <span><b>R</b> 快速重開</span>
+      </div>
+      <button type="button" id="howto-close-btn">知道了，回首頁</button>
     </div>
   </div>
 

@@ -128,6 +128,10 @@ const devApplyBtn = document.getElementById('dev-apply-btn');
 const devResetGameBtn = document.getElementById('dev-reset-game-btn');
 const devDefaultsBtn = document.getElementById('dev-defaults-btn');
 const trackBadgeEl = document.getElementById('track-badge');
+const returnNoticeEl = document.getElementById('return-notice');
+const howtoBtn = document.getElementById('howto-btn');
+const howtoScreen = document.getElementById('howto-screen');
+const howtoCloseBtn = document.getElementById('howto-close-btn');
 const lootPopupEl = document.getElementById('loot-popup');
 const toastEl = document.getElementById('toast');
 
@@ -1137,6 +1141,7 @@ function resetGame() {
   state.trackingBomb = null;
   state.trackBlastPos = null;
   trackBadgeEl.classList.add('hidden');
+  returnNoticeEl.classList.add('hidden');
   lootPopupEl.classList.add('hidden');
   state.lootTimer = 0;
   state.heldBomb = null;
@@ -1205,6 +1210,7 @@ function triggerEnding(title, desc, stamp = '結局') {
   state.trackingBomb = null;
   state.trackBlastPos = null;
   trackBadgeEl.classList.add('hidden');
+  returnNoticeEl.classList.add('hidden');
   lootPopupEl.classList.add('hidden');
   state.lootTimer = 0;
   periscopeOverlay.classList.remove('active');
@@ -1358,6 +1364,7 @@ function exitWorkbench(lockPointer = true) {
   state.trackingBomb = null;
   state.trackBlastPos = null;
   trackBadgeEl.classList.add('hidden');
+  returnNoticeEl.classList.add('hidden');
   lootPopupEl.classList.add('hidden');
   state.lootTimer = 0;
   }
@@ -2627,10 +2634,10 @@ function updateHUD() {
     heldPanel.classList.remove('hidden');
     heldInfo.textContent = `手持：${state.heldBomb.packs} 包 · ${state.heldBomb.fuseTotal}s 引信`;
     if (state.heldBomb.lit) {
-      fuseStatus.textContent = '🔥 '+state.heldBomb.fuseLeft.toFixed(1)+' 秒 · 放開左鍵投擲！';
+      fuseStatus.textContent = '🔥 盯緊引信繩，放開左鍵投擲！';
       fuseStatus.className = 'burning';
     } else {
-      fuseStatus.textContent = '按 E 點燃引信 · 按 G 放回甲板';
+      fuseStatus.textContent = 'E 點火 · G 放下';
       fuseStatus.className = '';
     }
     if (state.charging) {
@@ -2644,6 +2651,10 @@ function updateHUD() {
   } else {
     heldPanel.classList.add('hidden');
   }
+
+  // Show return-to-wheel notice once all fuses are spent and no bombs remain active
+  const outOfFuses = state.phase === 'playing' && state.fusesLeft <= 0 && !state.heldBomb && activeBombs.length === 0;
+  returnNoticeEl.classList.toggle('hidden', !outOfFuses);
 
   // Contextual prompt
   const target = state.phase === 'playing' ? getLookTarget() : null;
@@ -2855,14 +2866,42 @@ function safeLockPointer() {
 
 startBtn.addEventListener('click', () => {
   sound.unlock();
+  howtoScreen.classList.add('hidden');
   resetGame();
   safeLockPointer();
 });
 
+howtoBtn.addEventListener('click', () => {
+  sound.unlock();
+  howtoScreen.classList.remove('hidden');
+});
+
+howtoCloseBtn.addEventListener('click', () => {
+  howtoScreen.classList.add('hidden');
+});
+
+howtoScreen.addEventListener('click', (e) => {
+  if (e.target === howtoScreen) howtoScreen.classList.add('hidden');
+});
+
 restartBtn.addEventListener('click', () => {
   sound.unlock();
+  howtoScreen.classList.add('hidden');
   resetGame();
   safeLockPointer();
+});
+
+howtoBtn.addEventListener('click', () => {
+  sound.unlock();
+  howtoScreen.classList.remove('hidden');
+});
+
+howtoCloseBtn.addEventListener('click', () => {
+  howtoScreen.classList.add('hidden');
+});
+
+howtoScreen.addEventListener('click', (e) => {
+  if (e.target === howtoScreen) howtoScreen.classList.add('hidden');
 });
 
 // ============================================================
@@ -2980,6 +3019,7 @@ function stopBombTracking() {
   state.trackingBomb = null;
   state.trackBlastPos = null;
   trackBadgeEl.classList.add('hidden');
+  returnNoticeEl.classList.add('hidden');
   lootPopupEl.classList.add('hidden');
   state.lootTimer = 0;
   clearMovementKeys();

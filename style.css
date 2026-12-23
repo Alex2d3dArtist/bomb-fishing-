@@ -915,6 +915,110 @@ body:has(#start-screen:not(.hidden)) #hud {visibility:hidden}
 #controls-bar{width:max-content;max-width:calc(100vw - 240px);gap:6px 12px}
 #hud:has(#track-badge:not(.hidden)) :is(#controls-bar,#crosshair,#interact-prompt){display:none}
 #track-badge{bottom:20px}
+#return-notice{
+  position:absolute;
+  top:18px;
+  left:50%;
+  transform:translateX(-50%);
+  background:rgba(160,52,12,.92);
+  border:2px solid #ffd43b;
+  color:#fff6dc;
+  padding:8px 20px;
+  border-radius:999px;
+  font-size:14px;
+  font-weight:800;
+  white-space:nowrap;
+  box-shadow:0 8px 22px rgba(0,0,0,.45);
+  animation:pulse 1s infinite alternate;
+  z-index:18;
+}
+#return-notice b{color:#ffe066}
+
+.start-actions{display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:8px}
+#howto-btn{
+  background:rgba(7,30,48,.78);
+  border:2px solid rgba(255,224,138,.7);
+  color:#fff3cf;
+  border-radius:12px;
+  padding:13px 26px;
+  font-size:16px;
+  font-weight:800;
+  cursor:pointer;
+}
+#howto-btn:hover{background:rgba(16,50,76,.92);transform:translateY(-2px)}
+
+#howto-screen{
+  position:fixed;
+  inset:0;
+  z-index:40;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  background:rgba(3,14,24,.78);
+  backdrop-filter:blur(6px);
+  padding:18px;
+}
+.howto-card{
+  width:min(94vw,600px);
+  text-align:left;
+  background:rgba(8,24,38,.96);
+  border:1.5px solid rgba(255,212,59,.45);
+  border-radius:18px;
+  padding:26px 28px;
+  max-height:90vh;
+  overflow-y:auto;
+}
+.howto-card h2{font-size:28px;color:#ffd43b;margin-bottom:10px}
+.howto-theme{color:#dfeffc;font-size:14.5px;line-height:1.7;margin-bottom:16px}
+.howto-theme b{color:#ffe08a}
+.howto-steps{display:flex;flex-direction:column;gap:9px;margin-bottom:16px}
+.howto-steps div{
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+  background:rgba(255,255,255,.05);
+  border-radius:10px;
+  padding:9px 12px;
+  font-size:13.5px;
+  line-height:1.55;
+  color:#e9f4fc;
+}
+.howto-steps span{
+  flex:0 0 22px;
+  height:22px;
+  border-radius:50%;
+  background:#ffcd42;
+  color:#102231;
+  font-weight:900;
+  font-size:12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  margin-top:1px;
+}
+.howto-steps b{color:#ffe28a}
+.howto-keys{
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px 16px;
+  font-size:12.5px;
+  color:#bdd7e8;
+  margin-bottom:18px;
+}
+.howto-keys b{color:#ffd43b}
+#howto-close-btn{
+  width:100%;
+  background:#ffcd42;
+  color:#132636;
+  border:none;
+  border-radius:10px;
+  padding:12px;
+  font-size:15px;
+  font-weight:900;
+  cursor:pointer;
+}
+#howto-close-btn:hover{background:#ffe57d}
+
 #hud-score{color:#ffd456}
 .hud-panel{background:#042338c9}
 @media(max-width:1050px){#controls-bar span:nth-child(n+5){display:none}}
