@@ -55,6 +55,8 @@
   <!-- Gameplay HUD -->
   <div id="hud">
     <div id="top-left" class="hud-panel">
+      <div class="stage-hud" id="hud-stage">STAGE 1</div>
+      <div class="stat-row"><span class="stat-label">一星配額</span><span class="stat-val" id="hud-quota">$100</span></div>
       <div class="stat-row"><span class="stat-label">漁獲總值</span><span class="stat-val" id="hud-score">$0</span></div>
       <div class="stat-row"><span class="stat-label">剩餘引信</span><span class="stat-val" id="hud-fuses">5</span></div>
       <div class="stat-row"><span class="stat-label">剩餘炸藥</span><span class="stat-val" id="hud-packs">10</span></div>
@@ -188,10 +190,26 @@
       <h1>炸魚<span>大作戰</span></h1>
       <p class="subtitle">10 包炸藥、5 條盤繞引信，把整片海的魚跟垃圾一起炸上天！</p>
       <div class="start-actions">
-        <button id="start-btn">開始出海　▶</button>
+        <button id="start-btn">選擇關卡　▶</button>
         <button type="button" id="howto-btn">怎麼玩</button>
       </div>
       <div class="mix">M 音樂　·　N 音效　·　~ 控制台</div>
+    </div>
+  </div>
+
+  <div id="port-screen" class="hidden campaign-screen">
+    <div class="campaign-card">
+      <div class="campaign-header">
+        <div><h2 id="port-title">選擇關卡</h2><p id="port-description">完成一星目標即可解鎖下一關。</p></div>
+        <div class="wallet">港口資金 <b id="port-wallet">$0</b></div>
+      </div>
+      <div id="stage-grid" class="stage-grid"></div>
+      <div id="shop-grid" class="shop-grid hidden"></div>
+      <div class="campaign-actions">
+        <button id="port-stages-btn" type="button" class="secondary-btn">關卡</button>
+        <button id="port-shop-btn" type="button" class="secondary-btn">商店</button>
+        <button id="port-home-btn" type="button" class="secondary-btn">返回主選單</button>
+      </div>
     </div>
   </div>
 
@@ -263,13 +281,21 @@
       <div class="end-stamp" id="end-stamp">結局</div>
       <h2 id="end-title">《炸魚之王》</h2>
       <p id="end-desc"></p>
+      <div id="end-stage" class="result-stage"></div>
+      <div id="end-stars" class="result-stars" aria-label="星級"></div>
+      <div id="end-reward" class="result-reward"></div>
       <div id="end-receipt" class="receipt"></div>
       <div class="end-stats">
         <div><span>總收入</span><b id="end-score">$0</b></div>
         <div><span>炸飛魚數</span><b id="end-fish">0</b></div>
         <div><span>大白鯊</span><b id="end-shark">存活</b></div>
       </div>
-      <button id="restart-btn">再炸一局（R）</button>
+      <div class="campaign-actions">
+        <button id="next-stage-btn" class="hidden" type="button">下一關 ▶</button>
+        <button id="restart-btn" type="button">重玩本關（R）</button>
+        <button id="result-shop-btn" type="button" class="secondary-btn">商店</button>
+        <button id="result-stages-btn" type="button" class="secondary-btn">關卡選擇</button>
+      </div>
     </div>
   </div>
 

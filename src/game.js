@@ -5,6 +5,7 @@ import {oceanMaterial,burst} from './surf.js';
 import {planks,grimeTex,swimmer,poseSwimmer,touches} from './art.js';
 import * as THREE from 'three';
 import { sound } from './audio.js';
+import { stages, shopItems, loadProgress, saveProgress, isStageUnlocked, settleStage } from './campaign.js';
 
 // ============================================================
 // Constants & Tuning
@@ -148,6 +149,64 @@ const endScore = document.getElementById('end-score');
 const endFish = document.getElementById('end-fish');
 const endShark = document.getElementById('end-shark');
 const restartBtn = document.getElementById('restart-btn');
+const portScreen = document.getElementById('port-screen');
+const stageGrid = document.getElementById('stage-grid');
+const shopGrid = document.getElementById('shop-grid');
+const nextStageBtn = document.getElementById('next-stage-btn');
+// Some browsers deny localStorage for file:// pages. Session progress still works.
+let campaignStorage;
+try { campaignStorage = window.localStorage; } catch {}
+const progress = loadProgress(campaignStorage);
+let currentStage = stages[0];
+let endingTimeout;
+
+function starText(count) {
+  return '★'.repeat(count) + '☆'.repeat(3 - count);
+}
+
+function showPort(tab = 'stages') {
+  clearTimeout(endingTimeout);
+  clearMovementKeys();
+  state.phase = 'port';
+  state.devOpen = false;
+  devConsole.classList.add('hidden');
+  endScreen.classList.add('hidden');
+  startScreen.classList.add('hidden');
+  portScreen.classList.remove('hidden');
+  if (document.pointerLockElement) document.exitPointerLock();
+  const shopping = tab === 'shop';
+  document.getElementById('port-title').textContent = shopping ? '港口商店' : '選擇關卡';
+  document.getElementById('port-description').textContent = shopping
+    ? '商品預覽 · 功能開發中'
+    : '完成一星配額即可解鎖下一關。';
+  document.getElementById('port-wallet').textContent = '$' + progress.wallet;
+  stageGrid.classList.toggle('hidden', shopping);
+  shopGrid.classList.toggle('hidden', !shopping);
+  document.getElementById('port-stages-btn').classList.toggle('selected-tab', !shopping);
+  document.getElementById('port-shop-btn').classList.toggle('selected-tab', shopping);
+  stageGrid.innerHTML = stages.map((stage, index) => {
+    const unlocked = isStageUnlocked(stage, progress);
+    const status = !stage.playable ? '規劃中' : unlocked ? '出海 ▶' : '尚未解鎖';
+    return `<button type="button" class="stage-card" data-stage="${stage.id}" ${unlocked ? '' : 'disabled'}>
+      <span class="stage-number">STAGE ${index + 1}</span>
+      <strong>${stage.title}</strong>
+      <span class="stage-card-stars">${starText(progress.bestStars[stage.id] || 0)}</span>
+      <span class="stage-card-quota">${stage.playable ? stage.starScores.map((score, i) => '★'.repeat(i + 1) + ' $' + score).join('<br>') : '開發中'}</span>
+      <span class="stage-card-status">${status}</span></button>`;
+  }).join('');
+  shopGrid.innerHTML = shopItems.map(item => `<div class="shop-item">
+    <span class="shop-icon">${item.icon}</span><div><strong>${item.name}</strong>
+    <p>${item.description}</p><span class="shop-planned">待定 · 即將推出</span></div>
+  </div>`).join('');
+}
+
+function beginStage(stage) {
+  if (!stage || !isStageUnlocked(stage, progress)) return;
+  currentStage = stage;
+  sound.unlock();
+  resetGame();
+  safeLockPointer();
+}
 
 // ============================================================
 // Three.js Scene Setup
@@ -881,7 +940,7 @@ const boatPhys = {
 // Game State
 // ============================================================
 const state = {
-  phase: 'start', // start | playing | ended
+  phase: 'start', // start | port | playing | ended
   mode: 'deck',   // deck | workbench | periscope
   score: 0,
   fishKilled: 0,
@@ -1105,6 +1164,8 @@ function flashScreen(opacity = 0.85) {
 // Reset / Start Game
 // ============================================================
 function resetGame() {
+  clearTimeout(endingTimeout);
+  clearMovementKeys();
   // Clear dynamic objects
   activeBombs.forEach((b) => {
     if (b.mesh.parent) b.mesh.parent.remove(b.mesh);
@@ -1182,10 +1243,13 @@ function resetGame() {
 
   endScreen.classList.add('hidden');
   startScreen.classList.add('hidden');
+  portScreen.classList.add('hidden');
   periscopeOverlay.classList.remove('active');
   drowningOverlay.classList.remove('active');
   slowmoOverlay.classList.remove('active');
   workbenchUI.classList.add('hidden');
+  document.getElementById('hud-stage').textContent = 'STAGE ' + (stages.indexOf(currentStage) + 1);
+  document.getElementById('hud-quota').textContent = '$' + currentStage.starScores[0];
   updateHUD();
 }
 
@@ -1214,7 +1278,7 @@ function buildReceiptHTML() {
   return rows.join('');
 }
 
-function triggerEnding(title, desc, stamp = '結局') {
+function triggerEnding(title, desc, stamp = '結局', escaped = false) {
   if (state.endingTriggered) return;
   state.endingTriggered = true;
   state.phase = 'ended';
@@ -1230,14 +1294,27 @@ function triggerEnding(title, desc, stamp = '結局') {
   workbenchUI.classList.add('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
 
-  setTimeout(() => {
+  const result = settleStage(currentStage, progress, state.score, escaped);
+  saveProgress(campaignStorage, progress);
+  const nextStage = stages[stages.indexOf(currentStage) + 1];
+  const receipt = buildReceiptHTML();
+  const score = state.score;
+  const fishKilled = state.fishKilled;
+  const sharkAlive = shark.alive;
+  endingTimeout = setTimeout(() => {
+    document.getElementById('end-stage').textContent = currentStage.title + ' · ' +
+      (result.stars ? '過關' : escaped ? '未達成配額' : '撤離失敗');
+    document.getElementById('end-stars').textContent = starText(result.stars);
+    document.getElementById('end-reward').textContent =
+      '新星級獎金 +$' + result.reward + ' · 港口資金 $' + progress.wallet;
+    nextStageBtn.classList.toggle('hidden', !nextStage || !isStageUnlocked(nextStage, progress));
     endStamp.textContent = stamp;
     endTitle.textContent = title;
     endDesc.textContent = desc;
-    endReceipt.innerHTML = buildReceiptHTML();
-    endScore.textContent = `$${state.score}`;
-    endFish.textContent = String(state.fishKilled);
-    endShark.textContent = shark.alive ? '存活' : '已炸飛';
+    endReceipt.innerHTML = receipt;
+    endScore.textContent = `$${score}`;
+    endFish.textContent = String(fishKilled);
+    endShark.textContent = sharkAlive ? '存活' : '已炸飛';
     endScreen.classList.remove('hidden');
   }, state.boatAlive && !playerRagdoll ? 250 : 1200);
 }
@@ -1466,11 +1543,11 @@ function handleInteract() {
   } else if (target.kind === 'wheel') {
     sound.playClick(300);
     if (!shark.alive) {
-      triggerEnding('《炸魚之王》', '你一發解決大白鯊，滿載漁獲帥氣開船回家！', '完美凱旋');
+      triggerEnding('《炸魚之王》', '你一發解決大白鯊，滿載漁獲帥氣開船回家！', '完美凱旋', true);
     } else if (state.emptyFuseKill) {
-      triggerEnding('《空引信奇蹟》', '用沒綁炸藥的空引信炸死魚，簡直傳奇。', '神秘成就');
+      triggerEnding('《空引信奇蹟》', '用沒綁炸藥的空引信炸死魚，簡直傳奇。', '神秘成就', true);
     } else {
-      triggerEnding('《落跑船長》', '你見好就收（或被鯊魚嚇跑），猛打船舵直接結算！', '主動撤離');
+      triggerEnding('《落跑船長》', '你見好就收（或被鯊魚嚇跑），猛打船舵直接結算！', '主動撤離', true);
     }
   }
 }
@@ -3075,6 +3152,12 @@ function animate(now) {
   const realDt = Math.min(0.05, (now - lastTime) / 1000);
   lastTime = now;
 
+  if (state.phase === 'port') {
+    sound.updateMix(camera, null, false, false);
+    renderer.render(scene, camera);
+    return;
+  }
+
   // Brief impact hit-stop freeze right on explosion detonation
   if (state.hitStopTimer > 0) {
     state.hitStopTimer = Math.max(0, state.hitStopTimer - realDt);
@@ -3108,7 +3191,7 @@ function animate(now) {
   updateBoatPhysics(simDt);
   updateFish(simDt);
   updateShark(simDt);
-  updateBombs(simDt);
+  if (state.phase === 'playing') updateBombs(simDt);
   updateEffects(simDt);
   updatePlayer(simDt, realDt);
   camera.updateMatrixWorld();
@@ -3153,7 +3236,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   keys[e.code] = true;
-  if (e.code === 'KeyR' && state.phase !== 'start') {
+  if (e.code === 'KeyR' && (state.phase === 'playing' || state.phase === 'ended')) {
     resetGame();
     return;
   }
@@ -3274,9 +3357,22 @@ function safeLockPointer() {
 startBtn.addEventListener('click', () => {
   sound.unlock();
   howtoScreen.classList.add('hidden');
-  resetGame();
-  safeLockPointer();
+  showPort();
 });
+stageGrid.addEventListener('click', e => {
+  const card = e.target.closest('[data-stage]');
+  if (card) beginStage(stages.find(stage => stage.id === card.dataset.stage));
+});
+document.getElementById('port-stages-btn').addEventListener('click', () => showPort());
+document.getElementById('port-shop-btn').addEventListener('click', () => showPort('shop'));
+document.getElementById('port-home-btn').addEventListener('click', () => {
+  state.phase = 'start';
+  portScreen.classList.add('hidden');
+  startScreen.classList.remove('hidden');
+});
+document.getElementById('result-stages-btn').addEventListener('click', () => showPort());
+document.getElementById('result-shop-btn').addEventListener('click', () => showPort('shop'));
+nextStageBtn.addEventListener('click', () => beginStage(stages[stages.indexOf(currentStage) + 1]));
 
 howtoBtn.addEventListener('click', () => {
   sound.unlock();

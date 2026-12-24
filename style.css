@@ -866,7 +866,9 @@ button:hover {
 }
 
 /* Deck and title view */
-body:has(#start-screen:not(.hidden)) #hud {visibility:hidden}
+body:has(#start-screen:not(.hidden)) #hud,
+body:has(#port-screen:not(.hidden)) #hud,
+body:has(#end-screen:not(.hidden)) #hud {visibility:hidden}
 #start-screen {
   justify-content:flex-start;
   background:linear-gradient(90deg,#032137ed,#042944a3 35%,transparent 72%);
@@ -896,7 +898,7 @@ body:has(#start-screen:not(.hidden)) #hud {visibility:hidden}
 #start-btn{background:#ffcd42;box-shadow:0 5px #c05a16,0 10px 20px #05253666;color:#132636;font-weight:900;padding:14px 38px}
 #start-btn:hover{background:#ffeb88;transform:translateY(-2px)}
 .mix{margin-top:23px;color:white;font-size:12px;text-shadow:0 2px 5px #002540}
-#loot-popup{top:140px;left:16px;transform:none;animation:catch-in .34s ease-out;min-width:150px;max-width:25vw;padding:9px 12px;background:#062035ce;border-width:1px}
+#loot-popup{top:190px;left:16px;transform:none;animation:catch-in .34s ease-out;min-width:150px;max-width:25vw;padding:9px 12px;background:#062035ce;border-width:1px}
 @keyframes catch-in {from{opacity:0;transform:translateX(-30px)}}
 #controls-bar{width:max-content;max-width:calc(100vw - 240px);gap:6px 12px}
 #hud:has(#track-badge:not(.hidden)) :is(#controls-bar,#crosshair,#interact-prompt){display:none}
@@ -1084,3 +1086,126 @@ body:has(#start-screen:not(.hidden)) #hud {visibility:hidden}
 #hud-score{color:#ffd456}
 .hud-panel{background:#042338c9}
 @media(max-width:1050px){#controls-bar span:nth-child(n+5){display:none}}
+
+/* Stage selection and port shop */
+.stage-hud {
+  font-size: 12px;
+  letter-spacing: .12em;
+  font-weight: 900;
+  color: #ffe08a;
+  margin-bottom: 6px;
+}
+.campaign-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  padding: 24px;
+  overflow-y: auto;
+  display: flex;
+  align-items: safe center;
+  justify-content: center;
+  background: linear-gradient(135deg,#041525e8,#07364bdc);
+  backdrop-filter: blur(7px);
+}
+.campaign-card {
+  width: min(100%, 880px);
+  padding: clamp(16px, 3vw, 32px);
+  border: 1px solid #7cd0df55;
+  background: #061b2aef;
+  border-radius: 16px;
+  box-shadow: 0 24px 70px #0008;
+}
+.campaign-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-bottom: 24px;
+}
+.campaign-header h2 { font-size: 30px; color: #fff4d0; }
+.campaign-header p { margin-top: 6px; color: #b9d6e5; font-size: 14px; }
+.wallet {
+  display: grid;
+  gap: 3px;
+  padding: 9px 15px;
+  background: #173b4e;
+  border: 1px solid #5b8b9d;
+  border-radius: 9px;
+  font-size: 12px;
+  color: #c9e2e9;
+}
+.wallet b { color: #ffdc71; font-size: 24px; }
+.stage-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(150px,1fr));
+  gap: 12px;
+}
+.stage-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 17px;
+  text-align: left;
+  color: #f8f3e5;
+  border: 1px solid #54a4b5;
+  border-radius: 12px;
+  background: linear-gradient(150deg,#227c92,#0b3047);
+  box-shadow: none;
+}
+.stage-card:disabled {
+  cursor: default;
+  filter: none;
+  transform: none;
+  color: #b4c5ce;
+  background: #213543;
+  border-color: #456172;
+}
+.stage-number { font-size: 12px; letter-spacing: .12em; color: #d1efef; }
+.stage-card strong { font-size: 20px; }
+.stage-card-stars, .result-stars { color: #ffda62; font-size: 25px; letter-spacing: .1em; }
+.stage-card-quota { font-size: 13px; font-weight: 600; }
+.stage-card-status { margin-top: auto; color: #ffe4a0; font-size: 14px; }
+.stage-card:disabled .stage-card-status { color: #a6b7c0; }
+.shop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit,minmax(220px,1fr));
+  gap: 10px;
+}
+.shop-item {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 13px;
+  border: 1px solid #507180;
+  border-radius: 10px;
+  background: #102c3b;
+}
+.shop-icon { font-size: 27px; min-width: 36px; }
+.shop-item strong { color: #e9f4f6; font-size: 15px; }
+.shop-item p { color: #bbd2db; font-size: 13px; margin: 6px 0; }
+.shop-planned { color: #91acb8; font-size: 12px; }
+.campaign-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 18px;
+}
+.campaign-actions button { font-size: 14px; padding: 11px 17px; box-shadow: none; }
+.secondary-btn {
+  background: #183d4f;
+  color: #e4f3f6;
+  border: 1px solid #7093a0;
+}
+.selected-tab {
+  background: #ffce56;
+  color: #142c3b;
+  border-color: #ffce56;
+}
+#end-screen { overflow-y: auto; align-items: safe center; padding: 12px; }
+.end-card { padding: clamp(14px,3vh,28px); }
+.result-stage { color: #c0dce6; font-weight: 800; font-size: 14px; margin-top: 8px; }
+.result-stars { font-size: 35px; margin: 4px 0; }
+.result-reward { color: #ffe08a; font-size: 13px; margin-bottom: 12px; }
