@@ -75,6 +75,27 @@ class SoundEngine {
     tide.start();
     surf.connect(filter).connect(volume).connect(this.world);
     surf.start();
+    // Procedural outboard diesel engine rumble routed through world filter (muffles underwater/slowmo)
+    const engineOsc = ctx.createOscillator();
+    const engineSub = ctx.createOscillator();
+    const engineFilter = ctx.createBiquadFilter();
+    const engineGain = ctx.createGain();
+    engineOsc.type = 'sawtooth';
+    engineOsc.frequency.value = 34;
+    engineSub.type = 'triangle';
+    engineSub.frequency.value = 17;
+    engineFilter.type = 'lowpass';
+    engineFilter.frequency.value = 180;
+    engineGain.gain.value = 0.0001;
+    engineOsc.connect(engineFilter);
+    engineSub.connect(engineFilter);
+    engineFilter.connect(engineGain).connect(this.world);
+    engineOsc.start();
+    engineSub.start();
+    this.engineOsc = engineOsc;
+    this.engineSub = engineSub;
+    this.engineFilter = engineFilter;
+    this.engineGain = engineGain;
     this.groove=startGroove(ctx,this.tension,this.noiseBuffer);
     document.addEventListener('visibilitychange',()=>{
       if(document.hidden)ctx.suspend();
@@ -453,6 +474,71 @@ class SoundEngine {
     osc.connect(filter).connect(gain).connect(bus);
     osc.start(now);
     osc.stop(now + 0.44);
+  }
+
+  updateEngine(speed, throttle, active) {
+    if (!this.ctx || !this.engineGain) return;
+    const now = this.ctx.currentTime;
+    const absSpd = Math.abs(speed || 0);
+    const absThr = Math.abs(throttle || 0);
+    if (active && (absThr !== 0 || absSpd > 0.35)) {
+      const freq = 34 + absSpd * 6.2 + absThr * 7;
+      this.engineOsc.frequency.setTargetAtTime(freq, now, 0.08);
+      this.engineSub.frequency.setTargetAtTime(freq * 0.5, now, 0.08);
+      this.engineFilter.frequency.setTargetAtTime(140 + absSpd * 28, now, 0.1);
+      const gain = absThr !== 0 ? 0.032 + absThr * 0.016 : Math.min(0.025, absSpd * 0.004);
+      this.engineGain.gain.setTargetAtTime(gain, now, 0.09);
+    } else {
+      this.engineGain.gain.setTargetAtTime(0.0001, now, 0.14);
+    }
+  }
+
+  playGearClunk(gear = 0) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const isRev = gear < 0;
+    const baseHz = isRev ? 135 : 190 + gear * 48;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = isRev ? 'square' : 'triangle';
+    osc.frequency.setValueAtTime(baseHz, now);
+    osc.frequency.exponentialRampToValueAtTime(baseHz * 0.42, now + 0.075);
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
+    osc.connect(gain).connect(this.fx);
+    osc.start(now);
+    osc.stop(now + 0.095);
+
+    if (this.noiseBuffer) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = isRev ? 620 : 1050 + gear * 160;
+      bp.Q.value = 3.2;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.11, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.048);
+      src.connect(bp).connect(ng).connect(this.fx);
+      src.start(now, Math.random() * 0.4);
+      src.stop(now + 0.06);
+    }
+  }
+
+  playChargeTick(step = 1) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const hz = step >= 3 ? 980 : step === 2 ? 700 : 500;
+    const endHz = step >= 3 ? 1240 : hz * 1.12;
+    this.note(now, hz, endHz, step >= 3 ? 0.16 : 0.085, step >= 3 ? 0.12 : 0.075, this.fx, step >= 3 ? 'triangle' : 'sine');
+  }
+
+  playHeartbeat(intensity = 0.6) {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const vol = Math.max(0.06, Math.min(0.28, 0.22 * intensity));
+    this.note(now, 62, 42, 0.13, vol, this.fx, 'sine');
+    this.note(now + 0.17, 58, 38, 0.16, vol * 0.78, this.fx, 'sine');
   }
 }
 

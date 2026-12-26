@@ -14,12 +14,13 @@ export const stages = Object.freeze([
     sunColor: 0xfff4d4,
     fogColor: 0x8bd8f5,
     underFogColor: 0x0c6f8a,
-    starScores: Object.freeze([120, 480, 1350]),
+    starScores: Object.freeze([220, 700, 1650]),
     starRewards: Object.freeze([160, 380, 720]), // cumulative lifetime reward
     fearEnabled: false,
     baseGlobalFear: 0,
     baseBaitBuckets: 0,
-    sharkMaxHp: 100,
+    sharkMaxHp: 155,
+    sharkTauntDuration: 25,
     sharkBounty: 800,
     sharkOrbitRadius: 15.0,
     speciesCounts: Object.freeze({
@@ -49,12 +50,13 @@ export const stages = Object.freeze([
     sunColor: 0xffd79e,
     fogColor: 0xd9b696,
     underFogColor: 0x07485e,
-    starScores: Object.freeze([500, 1650, 3500]),
+    starScores: Object.freeze([750, 2100, 4200]),
     starRewards: Object.freeze([280, 680, 1250]), // cumulative lifetime reward
     fearEnabled: true,
-    baseGlobalFear: 0.28,
+    baseGlobalFear: 0.36,
     baseBaitBuckets: 1,
-    sharkMaxHp: 140,
+    sharkMaxHp: 220,
+    sharkTauntDuration: 20,
     sharkBounty: 1000,
     sharkOrbitRadius: 12.2,
     speciesCounts: Object.freeze({

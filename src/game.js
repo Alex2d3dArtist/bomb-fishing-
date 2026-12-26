@@ -44,8 +44,8 @@ const DEFAULT_DEV_CONFIG = {
   maxChargeTime: 3.0,
   throwBaseSpeed: 6.5,
   throwPowerSpeed: 25.0,
-  blastBaseRadius: 4.2,
-  blastRadiusPerPack: 1.45,
+  blastBaseRadius: 3.45,
+  blastRadiusPerPack: 1.22,
   sinkBaseRate: 0.9,
   sinkPerPack: 0.42,
   slowmoDuration: 5.0, // real seconds
@@ -76,12 +76,12 @@ const SPECIES_CONFIG = {
     depthMin: -4.2,
     depthMax: -1.4,
     schoolRadius: 3.0,
-    speed: 4.8,
+    speed: 5.3,
     score: 1,
     color: 0xd6e8f2,
     finColor: 0x6ba6c4,
     scale: 0.63,
-    fear: { sensitivity: 1.35, detectRadius: 11.5, fleeSpeed: 2.2, decay: 0.35 },
+    fear: { sensitivity: 1.35, detectRadius: 11.5, fleeSpeed: 2.45, decay: 0.35 },
   },
   puffer: {
     name: '刺河豚',
@@ -89,12 +89,12 @@ const SPECIES_CONFIG = {
     depthMin: -7.2,
     depthMax: -2.6,
     schoolRadius: 3.2,
-    speed: 3.8,
+    speed: 4.3,
     score: 32,
     color: 0xb8b44a,
     finColor: 0xe6d97a,
     scale: 0.805,
-    fear: { sensitivity: 1.0, detectRadius: 9.5, fleeSpeed: 1.45, decay: 0.28 },
+    fear: { sensitivity: 1.0, detectRadius: 9.5, fleeSpeed: 1.65, decay: 0.28 },
   },
   tuna: {
     name: '黃鰭鮪魚',
@@ -102,12 +102,12 @@ const SPECIES_CONFIG = {
     depthMin: -10.8,
     depthMax: -6.2,
     schoolRadius: 3.6,
-    speed: 5.5,
+    speed: 6.4,
     score: 22,
     color: 0x3b6ea5,
     finColor: 0xffd43b,
     scale: 1.295,
-    fear: { sensitivity: 1.25, detectRadius: 14.5, fleeSpeed: 2.55, decay: 0.24 },
+    fear: { sensitivity: 1.25, detectRadius: 14.5, fleeSpeed: 2.85, decay: 0.24 },
   },
   sunfish: {
     name: '翻車魚',
@@ -128,12 +128,12 @@ const SPECIES_CONFIG = {
     depthMin: -27.5,
     depthMax: -19.2,
     schoolRadius: 4.6,
-    speed: 4.2,
+    speed: 4.9,
     score: 190,
     color: 0xb8cce0,
     finColor: 0xff2947,
     scale: 1.575,
-    fear: { sensitivity: 1.45, detectRadius: 16.0, fleeSpeed: 2.35, decay: 0.20 },
+    fear: { sensitivity: 1.45, detectRadius: 16.0, fleeSpeed: 2.65, decay: 0.20 },
   },
 };
 const SHARK_BOUNTY = 800;
@@ -144,6 +144,7 @@ const ANGLER_BOUNTY = 650;
 // ============================================================
 const container = document.getElementById('game-container');
 const flashOverlay = document.getElementById('flash-overlay');
+const panicVignette = document.getElementById('panic-vignette');
 
 const slowmoOverlay = document.getElementById('slowmo-overlay');
 const periscopeOverlay = document.getElementById('periscope-overlay');
@@ -1704,6 +1705,8 @@ const state = {
   emptyFuseKill: false,
   toastTimer: 0,
   lootTimer: 0,
+  panicBeatTimer: 0,
+  chargeStep: 0,
 };
 
 const player = {
@@ -1715,6 +1718,9 @@ const player = {
   periYaw: 0,
   periPitch: -0.55,
   periY: -2.5,
+  walkBobPhase: 0,
+  walkSpeedRatio: 0,
+  throwRecoil: 0,
 };
 
 const keys = {};
@@ -2000,6 +2006,8 @@ function resetGame() {
   state.shakeAmt = 0;
   state.endingTriggered = false;
   state.emptyFuseKill = false;
+  state.panicBeatTimer = 0;
+  state.chargeStep = 0;
   updateHandBombMesh();
   refreshWorkbenchSupplies();
   refreshBaitBucketStand();
@@ -2012,6 +2020,9 @@ function resetGame() {
   player.periYaw = 0;
   player.periPitch = -0.55;
   player.periY = -2.5;
+  player.walkBobPhase = 0;
+  player.walkSpeedRatio = 0;
+  player.throwRecoil = 0;
 
   endScreen.classList.add('hidden');
   startScreen.classList.add('hidden');
@@ -2019,6 +2030,8 @@ function resetGame() {
   periscopeOverlay.classList.remove('active');
   drowningOverlay.classList.remove('active');
   slowmoOverlay.classList.remove('active');
+  panicVignette.style.opacity = '0';
+  chargeBarWrap.classList.remove('max-charge');
   workbenchUI.classList.add('hidden');
   helmHud.classList.add('hidden');
   document.getElementById('hud-stage').textContent = 'STAGE ' + (stages.indexOf(currentStage) + 1);
@@ -2282,7 +2295,7 @@ function setBoatThrottle(gear, announce = true) {
   if (clamped === boatNav.throttle && !announce) return;
   boatNav.throttle = clamped;
   syncHelmUI();
-  sound.playClick(clamped < 0 ? 320 : 420 + clamped * 85);
+  sound.playGearClunk(clamped);
   if (announce) {
     const label = THROTTLE_GEARS[String(clamped)]?.label || '0 停船';
     if (clamped === 0) showToast('⚓ 速度桿歸零（船靠慣性慢慢滑停中…）', 2.0);
@@ -2566,6 +2579,10 @@ function throwHeldBomb() {
   }
 
   sound.playThrow(power);
+  player.throwRecoil = 0.058;
+  state.fovPunch = Math.max(state.fovPunch, 3.8 + power * 3.5);
+  state.chargeStep = 0;
+  chargeBarWrap.classList.remove('max-charge');
   state.heldBomb = null;
   state.charging = false;
   state.chargeTime = 0;
@@ -2599,6 +2616,10 @@ function throwHeldBucket() {
   });
 
   sound.playThrow(power);
+  player.throwRecoil = 0.058;
+  state.fovPunch = Math.max(state.fovPunch, 3.8 + power * 3.5);
+  state.chargeStep = 0;
+  chargeBarWrap.classList.remove('max-charge');
   state.heldBucket = false;
   state.charging = false;
   state.chargeTime = 0;
@@ -2777,7 +2798,7 @@ function triggerExplosion(pos, packs, heldInHand = false, opts = {}) {
 
   // Forced slow-motion + micro hit-stop + FOV punch for primary explosions!
   if (!isEmpty && !isSub) {
-    state.hitStopTimer = 0.065;
+    state.hitStopTimer = 0.058;
     state.slowmoTimer = DEV_CONFIG.slowmoDuration;
     state.fovPunch = Math.min(20, 7 + packs * 1.4);
     if (DEV_CONFIG.slowmoDuration > 0) slowmoOverlay.classList.add('active');
@@ -2836,10 +2857,12 @@ function triggerExplosion(pos, packs, heldInHand = false, opts = {}) {
     });
   }
 
-  // Distance-based immediate shockwave kick on the boat hull!
+  // Distance-based immediate shockwave kick on the boat hull (tracks moving boatNav.pos & local yaw!)
   if (!isEmpty && state.boatAlive) {
-    const toBoat = new THREE.Vector3(0 - pos.x, 0, 0 - pos.z);
-    const dist = Math.max(2.0, toBoat.length());
+    const dist = Math.max(2.0, Math.hypot(boatNav.pos.x - pos.x, boatNav.pos.z - pos.z));
+    const localImp = worldToBoatLocal(pos);
+    const toBoat = new THREE.Vector3(-localImp.x, 0, -localImp.z);
+    if (toBoat.lengthSq() < 0.01) toBoat.set(1, 0, 0);
     const falloff = Math.min(1.4, (packs * 1.6 + 6.0) / (dist + 3.5));
     if (falloff > 0.08) {
       toBoat.normalize();
@@ -3083,8 +3106,8 @@ function triggerExplosion(pos, packs, heldInHand = false, opts = {}) {
         spawnWaterRipple(shark.pos.x, shark.pos.z, 0.65, 5.5, 1.25, 0.8);
         if (shark.state !== 'enraged' && shark.state !== 'ram') {
           shark.state = 'enraged';
-          shark.stateTimer = DEV_CONFIG.sharkTauntDuration; // Default 25.0s!
-          shark.orbitAngle = Math.atan2(shark.pos.z, shark.pos.x);
+          shark.stateTimer = currentStage.sharkTauntDuration || DEV_CONFIG.sharkTauntDuration;
+          shark.orbitAngle = Math.atan2(shark.pos.z - boatNav.pos.z, shark.pos.x - boatNav.pos.x);
           sound.playSharkTaunt(shark.pos);
           showToast(
             `🦈💢 大白鯊受傷暴怒（-${dmg} HP，剩 ${shark.hp}/${shark.maxHp}）！環繞船隻 ${Math.round(shark.stateTimer)} 秒後撞船！`,
@@ -3106,9 +3129,10 @@ function triggerExplosion(pos, packs, heldInHand = false, opts = {}) {
     showLootPopup(lootBySpecies, lootEggs, lootShark, lootTotal, isEmpty);
   }
 
-  // BIG CATCH bonus juice: extra slow-mo, bigger FOV punch & golden ring!
+  // BIG CATCH bonus juice: extra slow-mo, bigger hit-stop, FOV punch & golden ring!
   const catchCount = Object.values(lootBySpecies).reduce((a, b) => a + b, 0);
-  if (!isEmpty && !isSub && (catchCount >= 12 || lootShark || state.idolDestroyed)) {
+  if (!isEmpty && !isSub && (catchCount >= 10 || lootShark || state.idolDestroyed)) {
+    state.hitStopTimer = 0.085;
     state.slowmoTimer = Math.max(state.slowmoTimer, DEV_CONFIG.slowmoDuration + 1.2);
     state.fovPunch = Math.min(24, state.fovPunch + 6);
     const goldRing = new THREE.Mesh(
@@ -4055,6 +4079,16 @@ function updateStageSetpieces(dt) {
     gb.vel.z = THREE.MathUtils.lerp(gb.vel.z, (targetZ - gb.pos.z) * 0.45, Math.min(1, 1.5 * dt));
     gb.pos.x += gb.vel.x * dt;
     gb.pos.z += gb.vel.z * dt;
+    if (!gb.ignited && state.boatAlive && state.phase === 'playing') {
+      worldToBoatLocal(gb.pos, _hullTmpLocal);
+      if (Math.abs(_hullTmpLocal.x) < BOAT_HALF_W + 0.95 && Math.abs(_hullTmpLocal.z) < BOAT_HALF_L + 1.45) {
+        gb.ignited = true;
+        gb.fuseTimer = 0.95;
+        sound.playFuseTick(true, gb.pos);
+        sound.playHullCreak(0.9);
+        showToast('⚠️ 船身撞到海上瓦斯桶！快拉倒車遠離！', 2.4);
+      }
+    }
     bounceOffBoatHull(gb.pos, gb.vel, 1.15, true);
     const bob = Math.sin(waveTime * 2.2 + gb.phase) * 0.12;
     gb.pos.y = SEA_Y + 0.12 + bob;
@@ -4275,7 +4309,7 @@ function updateShark(dt) {
         shark.pos.addScaledVector(shark.vel, dt);
       }
     } else {
-      const totalDur = Math.max(5, DEV_CONFIG.sharkTauntDuration);
+      const totalDur = Math.max(5, currentStage.sharkTauntDuration || DEV_CONFIG.sharkTauntDuration);
       const urgency = 1 - THREE.MathUtils.clamp(shark.stateTimer / totalDur, 0, 1);
       const orbitR = THREE.MathUtils.lerp(11.2, 6.8, urgency);
       shark.orbitAngle += dt * (1.05 + urgency * 0.45);
@@ -4325,7 +4359,7 @@ function updateShark(dt) {
         shark.pos.set(boatNav.pos.x + Math.cos(outAngle) * 7.8, -1.2, boatNav.pos.z + Math.sin(outAngle) * 8.5);
         shark.orbitAngle = outAngle;
         shark.state = 'enraged';
-        shark.stateTimer = Math.min(12.0, DEV_CONFIG.sharkTauntDuration);
+        shark.stateTimer = Math.min(10.0, currentStage.sharkTauntDuration || DEV_CONFIG.sharkTauntDuration);
       }
     }
   }
@@ -4755,6 +4789,16 @@ function updatePlayer(simDt, realDt) {
 
   if (state.charging) {
     state.chargeTime = Math.min(DEV_CONFIG.maxChargeTime, state.chargeTime + simDt);
+    const pct = state.chargeTime / DEV_CONFIG.maxChargeTime;
+    const step = pct >= 0.99 ? 3 : pct >= 0.66 ? 2 : pct >= 0.33 ? 1 : 0;
+    if (step > state.chargeStep) {
+      state.chargeStep = step;
+      sound.playChargeTick(step);
+    }
+    chargeBarWrap.classList.toggle('max-charge', pct >= 0.98);
+  } else if (state.chargeStep !== 0) {
+    state.chargeStep = 0;
+    chargeBarWrap.classList.remove('max-charge');
   }
 
   // Third-person bomb-tracking camera (press Space to exit!)
@@ -4832,6 +4876,22 @@ function updatePlayer(simDt, realDt) {
     camera.rotation.set(0, 0, 0, 'YXZ');
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
+    camera.rotation.z = state.boatAlive ? boatGroup.rotation.z * 0.55 : 0;
+    const sharkPanicH = shark.alive && (shark.state === 'ram' || (shark.state === 'enraged' && shark.stateTimer < 7.5))
+      ? (shark.state === 'ram' ? 1.0 : 1 - Math.max(0, shark.stateTimer) / 7.5)
+      : 0;
+    if (sharkPanicH > 0) {
+      state.panicBeatTimer -= realDt;
+      if (state.panicBeatTimer <= 0) {
+        state.panicBeatTimer = THREE.MathUtils.lerp(0.85, 0.38, sharkPanicH);
+        sound.playHeartbeat(0.45 + sharkPanicH * 0.55);
+      }
+      const pulse = 0.5 + 0.5 * Math.sin(waveTime * (6 + sharkPanicH * 10));
+      panicVignette.style.opacity = String((0.15 + sharkPanicH * 0.57 * pulse).toFixed(3));
+    } else {
+      state.panicBeatTimer = 0;
+      panicVignette.style.opacity = '0';
+    }
     return;
   }
 
@@ -4869,6 +4929,10 @@ function updatePlayer(simDt, realDt) {
     if (move.lengthSq() > 0) {
       move.normalize().multiplyScalar(moveSpeed * realDt);
       player.pos.add(move);
+      player.walkBobPhase += realDt * 9.5;
+      player.walkSpeedRatio = THREE.MathUtils.lerp(player.walkSpeedRatio, 1, Math.min(1, realDt * 12));
+    } else {
+      player.walkSpeedRatio = THREE.MathUtils.lerp(player.walkSpeedRatio, 0, Math.min(1, realDt * 10));
     }
 
     // Gravity / jumping
@@ -4910,16 +4974,21 @@ function updatePlayer(simDt, realDt) {
     }
   }
 
-  // Camera shake + boat heave feel
+  // Camera shake + boat heave feel + walk bob + throw recoil + boat roll tilt
   const sx = (Math.random() - 0.5) * state.shakeAmt;
   const sy = (Math.random() - 0.5) * state.shakeAmt;
   state.shakeAmt = Math.max(0, state.shakeAmt - realDt * 2.1);
+  player.throwRecoil = THREE.MathUtils.lerp(player.throwRecoil, 0, Math.min(1, realDt * 14));
 
+  const isDeckBob = !state.inWater && state.mode === 'deck';
+  const bobY = isDeckBob ? Math.sin(player.walkBobPhase) * 0.026 * player.walkSpeedRatio : 0;
   const eyeWorld = getPlayerEyeWorldPos();
-  camera.position.set(eyeWorld.x + sx, eyeWorld.y + sy, eyeWorld.z);
+  camera.position.set(eyeWorld.x + sx, eyeWorld.y + sy + bobY, eyeWorld.z);
   camera.rotation.set(0,0,0,'YXZ');
   camera.rotation.y = player.yaw;
-  camera.rotation.x = player.pitch;
+  camera.rotation.x = player.pitch + player.throwRecoil;
+  const followRoll = state.boatAlive && (state.mode === 'deck' || state.mode === 'helm') && !state.inWater;
+  camera.rotation.z = followRoll ? boatGroup.rotation.z * 0.55 : 0;
 
   // Dynamic FOV: subtle zoom-in while charging, dramatic kick-out on blast!
   state.fovPunch = Math.max(0, state.fovPunch - realDt * 28);
@@ -4930,15 +4999,47 @@ function updatePlayer(simDt, realDt) {
     camera.updateProjectionMatrix();
   }
 
-  // Only the charge progress moves the held bomb or bucket.
+  // Hand viewmodel: walk sway, pack weight lag, charge pull-back, and frantic panic tremor when fuse < 1.85s!
+  const swayX = Math.cos(player.walkBobPhase * 0.5) * 0.016 * player.walkSpeedRatio;
+  const swayY = Math.abs(Math.sin(player.walkBobPhase * 0.5)) * 0.014 * player.walkSpeedRatio;
   if (handBombMesh) {
     const pRatio = state.charging ? state.chargeTime / DEV_CONFIG.maxChargeTime : 0;
-    handBombMesh.position.set(0.36, -0.34 - pRatio * 0.05, -0.68 + pRatio * 0.14);
-    handBombMesh.rotation.set(0.12 - pRatio * 0.28, -0.35, 0.08);
+    const weightDrop = Math.min(state.heldBomb?.packs || 0, 10) * 0.008;
+    let jitX = 0, jitY = 0;
+    if (state.heldBomb?.lit && state.heldBomb.fuseLeft < 1.85) {
+      const panic = 1 - Math.max(0, state.heldBomb.fuseLeft) / 1.85;
+      const amp = 0.004 + panic * 0.022;
+      jitX = (Math.random() - 0.5) * amp;
+      jitY = (Math.random() - 0.5) * amp;
+    }
+    handBombMesh.position.set(0.36 + swayX + jitX, -0.34 - weightDrop - pRatio * 0.05 - swayY + jitY, -0.68 + pRatio * 0.14);
+    handBombMesh.rotation.set(0.12 - pRatio * 0.28 - weightDrop * 2.2, -0.35 + swayX * 1.4, 0.08 + jitX * 3.0);
   } else if (handBucketMesh) {
     const pRatio = state.charging ? state.chargeTime / DEV_CONFIG.maxChargeTime : 0;
-    handBucketMesh.position.set(0.38, -0.44 - pRatio * 0.06, -0.72 + pRatio * 0.16);
-    handBucketMesh.rotation.set(0.14 - pRatio * 0.34, -0.25, 0.08);
+    handBucketMesh.position.set(0.38 + swayX, -0.44 - pRatio * 0.06 - swayY, -0.72 + pRatio * 0.16);
+    handBucketMesh.rotation.set(0.14 - pRatio * 0.34, -0.25 + swayX * 1.4, 0.08);
+  }
+
+  // Panic vignette & heartbeat audio when holding a nearly-spent lit bomb or enraged shark is about to ram!
+  const heldPanic = state.heldBomb?.lit && state.heldBomb.fuseLeft < 1.85
+    ? 1 - Math.max(0, state.heldBomb.fuseLeft) / 1.85
+    : 0;
+  const sharkPanic = shark.alive && (shark.state === 'ram' || (shark.state === 'enraged' && shark.stateTimer < 7.5))
+    ? (shark.state === 'ram' ? 1.0 : 1 - Math.max(0, shark.stateTimer) / 7.5)
+    : 0;
+  const panicLevel = Math.max(heldPanic, sharkPanic);
+  if (panicLevel > 0) {
+    const beatInterval = THREE.MathUtils.lerp(0.85, 0.38, panicLevel);
+    state.panicBeatTimer -= realDt;
+    if (state.panicBeatTimer <= 0) {
+      state.panicBeatTimer = beatInterval;
+      sound.playHeartbeat(0.45 + panicLevel * 0.55);
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(waveTime * (6 + panicLevel * 10));
+    panicVignette.style.opacity = String((0.15 + panicLevel * 0.57 * pulse).toFixed(3));
+  } else {
+    state.panicBeatTimer = 0;
+    panicVignette.style.opacity = '0';
   }
 
   updateAimPreview();
@@ -5222,6 +5323,8 @@ function animate(now) {
   const burning=state.heldBomb?.lit ? state.heldBomb : activeBombs.find(b=>b.lit);
   const lit=state.phase==='playing' ? burning : null;
   sound.updateMix(camera,lit,state.slowmoTimer>0,submerged);
+  sound.updateEngine(boatNav.speed, boatNav.throttle, state.phase === 'playing' && state.boatAlive);
+  if(state.phase !== 'playing') panicVignette.style.opacity = '0';
   if(lit && lit.state!=='water'){
     const litPos = lit === state.heldBomb ? camera.position : (lit.mesh ? lit.mesh.getWorldPosition(new THREE.Vector3()) : lit.pos);
     sound.fuse(true,lit.fuseLeft<1.25,litPos);

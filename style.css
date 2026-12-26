@@ -34,6 +34,16 @@ html, body {
   transition: opacity 0.12s ease-out;
 }
 
+#panic-vignette {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9;
+  background: radial-gradient(circle at center, rgba(255, 30, 10, 0) 48%, rgba(210, 18, 12, 0.58) 100%);
+  opacity: 0;
+  transition: opacity 0.08s linear;
+}
+
 
 #slowmo-overlay {
   position: fixed;
@@ -418,6 +428,12 @@ html, body {
   width: 0%;
   background: linear-gradient(90deg, #3ef2d0, #ffd43b, #ff4d4f);
   transition: width 0.04s linear;
+}
+
+#charge-bar-wrap.max-charge #charge-bar-fill {
+  background: linear-gradient(90deg, #ff7b00, #ffe600, #ff2222);
+  box-shadow: 0 0 14px rgba(255, 90, 40, 0.95);
+  animation: pulse 0.22s infinite alternate;
 }
 
 #charge-label {
