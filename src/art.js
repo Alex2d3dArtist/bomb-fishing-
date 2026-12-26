@@ -96,15 +96,79 @@ function skin(type) {
   canvas.height = H;
   const c = canvas.getContext('2d');
   const blue = type === 'tuna', mola = type === 'sunfish', shark = type === 'shark';
+  const puffer = type === 'puffer', oar = type === 'oarfish', angler = type === 'angler';
   const grad = c.createLinearGradient(0, 0, 0, H);
-  grad.addColorStop(0, shark ? '#272f34' : mola ? '#42423d' : blue ? '#182836' : '#26373b');
-  grad.addColorStop(0.45, blue ? '#354e61' : mola ? '#6b6c63' : shark ? '#4e585e' : '#63787d');
-  grad.addColorStop(0.65, shark ? '#8d9491' : '#9aa39e');
-  grad.addColorStop(1, '#c8c8bc');
+  if (angler) {
+    grad.addColorStop(0, '#14181f');
+    grad.addColorStop(0.5, '#2b323d');
+    grad.addColorStop(0.8, '#464e59');
+    grad.addColorStop(1, '#262b33');
+  } else if (puffer) {
+    grad.addColorStop(0, '#4d5c1e');
+    grad.addColorStop(0.48, '#9aa33e');
+    grad.addColorStop(0.68, '#dcd89e');
+    grad.addColorStop(1, '#f0edd0');
+  } else if (oar) {
+    grad.addColorStop(0, '#2a4058');
+    grad.addColorStop(0.35, '#8faac2');
+    grad.addColorStop(0.7, '#cfdce6');
+    grad.addColorStop(1, '#e6eef2');
+  } else {
+    grad.addColorStop(0, shark ? '#272f34' : mola ? '#42423d' : blue ? '#182836' : '#26373b');
+    grad.addColorStop(0.45, blue ? '#354e61' : mola ? '#6b6c63' : shark ? '#4e585e' : '#63787d');
+    grad.addColorStop(0.65, shark ? '#8d9491' : '#9aa39e');
+    grad.addColorStop(1, '#c8c8bc');
+  }
   c.fillStyle = grad;
   c.fillRect(0, 0, W, H);
 
-  if (!shark) {
+  if (angler) {
+    // Riveted iron armor plates & glowing abyssal scars
+    c.strokeStyle = 'rgba(10,12,16,0.85)';
+    c.lineWidth = 2;
+    for (let x = 16; x < 104; x += 22) {
+      c.beginPath();
+      c.moveTo(x, 4);
+      c.lineTo(x - 4, 58);
+      c.stroke();
+      c.fillStyle = '#7e8896';
+      for (let y = 10; y < 56; y += 12) {
+        c.fillRect(x + 2, y, 3, 3);
+      }
+    }
+    // Jagged white fangs near mouth
+    c.fillStyle = '#e8e4d5';
+    for (let fx = 104; fx < 126; fx += 5) {
+      c.beginPath();
+      c.moveTo(fx, 38);
+      c.lineTo(fx + 2.5, 47);
+      c.lineTo(fx + 5, 38);
+      c.fill();
+    }
+  } else if (puffer) {
+    // Dark olive spots on upper back & tiny belly prickles
+    for (let i = 0; i < 24; i++) {
+      c.fillStyle = 'rgba(38,46,14,0.55)';
+      c.beginPath();
+      c.arc(10 + Math.random() * 92, 6 + Math.random() * 28, 2 + Math.random() * 3.2, 0, 7);
+      c.fill();
+    }
+    c.fillStyle = 'rgba(120,112,72,0.55)';
+    for (let x = 12; x < 105; x += 6) {
+      for (let y = 42; y < 60; y += 6) {
+        c.fillRect(x, y, 2, 2);
+      }
+    }
+  } else if (oar) {
+    // Iridescent silver scales & dark oblique tiger bars
+    c.fillStyle = 'rgba(28,44,64,0.45)';
+    for (let x = 8; x < 102; x += 10) {
+      c.fillRect(x, 8 + (x % 3) * 4, 3, 16);
+      c.fillRect(x + 4, 26, 2, 12);
+    }
+    c.fillStyle = '#d93848';
+    c.fillRect(0, 0, 115, 4);
+  } else if (!shark) {
     for (let x = 0; x < 92; x += 4) {
       for (let y = 6; y < 48; y += 5) {
         c.fillStyle = mola
@@ -149,14 +213,21 @@ function skin(type) {
     c.beginPath();
     c.arc(eyeX, eyeY, 3.5, 0, 7);
     c.fill();
+  } else if (angler) {
+    c.fillStyle = '#b8ff4d';
+    c.beginPath();
+    c.arc(eyeX, eyeY - 2, 4.6, 0, 7);
+    c.fill();
+    c.fillStyle = '#142406';
+    c.fillRect(eyeX - 1, eyeY - 5, 2, 6);
   } else {
     c.fillStyle = '#252926';
     c.beginPath();
-    c.arc(eyeX, eyeY, 4.2, 0, 7);
+    c.arc(eyeX, eyeY, puffer ? 5.2 : 4.2, 0, 7);
     c.fill();
-    c.fillStyle = '#b4b89e';
+    c.fillStyle = puffer ? '#fff5c0' : '#b4b89e';
     c.beginPath();
-    c.arc(eyeX, eyeY, 3.2, 0, 7);
+    c.arc(eyeX, eyeY, puffer ? 4.0 : 3.2, 0, 7);
     c.fill();
     c.fillStyle = '#090c0e';
     c.beginPath();
@@ -175,7 +246,13 @@ const templates = new Map();
 function getTemplate(type, finColor) {
   if (templates.has(type)) return templates.get(type);
   const mola = type === 'sunfish', shark = type === 'shark';
-  const [w, h, l] = mola ? [.195, .748, .618] : shark ? [.95, .91, 2.6] : [.144, .208, .528];
+  const puffer = type === 'puffer', oar = type === 'oarfish', angler = type === 'angler';
+  const [w, h, l] = mola ? [.195, .748, .618]
+    : shark ? [.95, .91, 2.6]
+    : puffer ? [.32, .31, .39]
+    : oar ? [.085, .21, 1.16]
+    : angler ? [.42, .45, .72]
+    : [.144, .208, .528];
 
   // Build skinnable body geometry along Z in [-l, +l]
   const geo = new THREE.SphereGeometry(1, 18, 12);
@@ -187,7 +264,7 @@ function getTemplate(type, finColor) {
 
   for (let i = 0; i < position.count; i++) {
     const x = position.getX(i), y = position.getY(i), z = position.getZ(i);
-    const taper = mola ? 1 : 1 + .31 * z - .18 * z * z;
+    const taper = (mola || puffer) ? 1 : oar ? (1.06 + 0.14 * z - 0.12 * z * z) : angler ? (1 + 0.42 * z - 0.22 * z * z) : (1 + .31 * z - .18 * z * z);
     const pz = z * l;
     position.setXYZ(i, x * w * taper, y * h * taper, pz);
     uv.setXY(i, z * .5 + .5, y * .5 + .5);
@@ -206,8 +283,12 @@ function getTemplate(type, finColor) {
   geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
   geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
 
-  const bodyMat = new THREE.MeshStandardMaterial({ map: skin(type), roughness: .58, metalness: .12 });
-  const mutedFin = new THREE.Color(finColor).lerp(new THREE.Color(0x4a524f), 0.55);
+  const bodyMat = new THREE.MeshStandardMaterial({
+    map: skin(type),
+    roughness: angler ? 0.42 : 0.58,
+    metalness: angler ? 0.45 : oar ? 0.26 : 0.12,
+  });
+  const mutedFin = new THREE.Color(finColor).lerp(new THREE.Color(0x4a524f), oar ? 0.18 : 0.55);
   const finMat = new THREE.MeshStandardMaterial({ color: mutedFin, side: THREE.DoubleSide, roughness: .72 });
 
   const makeFinGeo = (vertices) => {
@@ -245,14 +326,14 @@ function getTemplate(type, finColor) {
     ]));
   }
 
-  const tpl = { geo, bodyMat, finMat, midFins, tailFins, l, mola, shark };
+  const tpl = { geo, bodyMat, finMat, midFins, tailFins, l, w, h, mola, shark, puffer, oar, angler };
   templates.set(type, tpl);
   return tpl;
 }
 
 export function swimmer(type, scale, finColor) {
   const tpl = getTemplate(type, finColor);
-  const { l, mola } = tpl;
+  const { l, w, h, mola, puffer, oar, angler } = tpl;
   const g = new THREE.Group();
 
   // 4-bone spine chain: Head -> Upper Body -> Lower Body -> Tail
@@ -277,8 +358,49 @@ export function swimmer(type, scale, finColor) {
   for (const fg of tpl.tailFins) tailGroup.add(new THREE.Mesh(fg, tpl.finMat));
   b3.add(tailGroup);
 
+  if (puffer) {
+    // Spiky puffer cones sticking out around the body!
+    const spikeGeo = new THREE.ConeGeometry(0.036, 0.11, 5);
+    const spikeMat = new THREE.MeshStandardMaterial({ color: 0xe8dfa8, roughness: 0.6 });
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2;
+      const sp = new THREE.Mesh(spikeGeo, spikeMat);
+      sp.position.set(Math.cos(ang) * w * 0.96, Math.sin(ang) * h * 0.96, -0.04);
+      sp.rotation.z = ang - Math.PI / 2;
+      b1.add(sp);
+    }
+  } else if (oar) {
+    // Iconic crimson crown crest plumes above the oarfish head
+    const crestMat = new THREE.MeshStandardMaterial({ color: 0xff2947, emissive: 0x3b0510, side: THREE.DoubleSide });
+    for (let i = 0; i < 3; i++) {
+      const ray = new THREE.Mesh(new THREE.ConeGeometry(0.022, 0.48 - i * 0.08, 5), crestMat);
+      ray.position.set(0, h * 1.15, 0.28 - i * 0.12);
+      ray.rotation.x = -0.35 - i * 0.18;
+      b0.add(ray);
+    }
+  } else if (angler) {
+    // Armored dorsal spikes + glowing bioluminescent esca lantern dangling ahead of its jaws!
+    const rodMat = new THREE.MeshStandardMaterial({ color: 0x39444f, metalness: 0.5, roughness: 0.5 });
+    const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.026, 0.62, 6), rodMat);
+    rod.position.set(0, h * 0.85, 0.26);
+    rod.rotation.x = Math.PI * 0.34;
+    const bulb = new THREE.Mesh(
+      new THREE.SphereGeometry(0.11, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0x7effd4 })
+    );
+    bulb.name = 'lureBulb';
+    bulb.position.set(0, h * 0.62, 0.56);
+    const halo = new THREE.Mesh(
+      new THREE.SphereGeometry(0.24, 10, 8),
+      new THREE.MeshBasicMaterial({ color: 0x38ffc2, transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false })
+    );
+    bulb.add(halo);
+    b0.add(rod, bulb);
+  }
+
   g.userData.bones = [b0, b1, b2, b3];
   g.userData.isMola = mola;
+  g.userData.baseScale = 3 * scale;
   g.scale.setScalar(3 * scale);
   return g;
 }
@@ -333,8 +455,12 @@ export function poseSwimmer(mesh, mode, t, phase, dt = 0.016, bend = null) {
 export function touches(mesh, point, radius, type) {
   const p = point.clone().sub(mesh.position).applyQuaternion(mesh.quaternion.clone().invert());
   const s = mesh.scale.x;
-  const [w, h, back, front] = type === 'sunfish' ? [.195, .76, .62, .62] :
-    type === 'shark' ? [.95, .92, 3.4, 2.6] : [.144, .208, .805, .528];
+  const [w, h, back, front] = type === 'sunfish' ? [.195, .76, .62, .62]
+    : type === 'shark' ? [.95, .92, 3.4, 2.6]
+    : type === 'puffer' ? [.34, .34, .46, .42]
+    : type === 'oarfish' ? [.11, .24, 1.48, 1.18]
+    : type === 'angler' ? [.46, .48, .92, .78]
+    : [.144, .208, .805, .528];
   const dz = Math.max(0, p.z - front * s, -back * s - p.z);
   const dy = Math.max(0, Math.abs(p.y) - h * s);
   const dx = Math.max(0, Math.abs(p.x) - w * s);

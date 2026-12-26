@@ -60,12 +60,18 @@
       <div class="stat-row"><span class="stat-label">漁獲總值</span><span class="stat-val" id="hud-score">$0</span></div>
       <div class="stat-row"><span class="stat-label">剩餘引信</span><span class="stat-val" id="hud-fuses">5</span></div>
       <div class="stat-row"><span class="stat-label">剩餘炸藥</span><span class="stat-val" id="hud-packs">10</span></div>
+      <div class="stat-row"><span class="stat-label">誘餌桶</span><span class="stat-val" id="hud-buckets">0</span></div>
       <div class="stat-row"><span class="stat-label">桌上成品</span><span class="stat-val" id="hud-table">0</span></div>
     </div>
 
     <div id="top-right" class="hud-panel">
-      <div class="stat-row"><span class="stat-label">大白鯊</span><span class="stat-val shark-alive" id="hud-shark">巡邏中</span></div>
-      <div id="shark-alert" class="hidden">⚠️ 鯊魚挑釁中！<span id="shark-countdown">8.0</span>s</div>
+      <div class="stat-row"><span class="stat-label">船體耐久</span><span class="stat-val ship-ok" id="hud-ship">♥♥♥ 3/3</span></div>
+      <div class="stat-row"><span class="stat-label">引擎油門</span><span class="stat-val throttle-stop" id="hud-throttle">0 停船 · 0.0kt</span></div>
+      <div class="stat-row"><span class="stat-label">大白鯊</span><span class="stat-val shark-alive" id="hud-shark">100% 巡邏中</span></div>
+      <div class="stat-row hidden" id="hud-fear-row"><span class="stat-label">魚群警戒</span><span class="stat-val fear-calm" id="hud-fear">平靜 0%</span></div>
+      <div class="stat-row hidden" id="hud-angler-row"><span class="stat-label">裝甲巨鮟鱇</span><span class="stat-val angler-alive" id="hud-angler">2 隻潛伏</span></div>
+      <div class="stat-row hidden" id="hud-idol-row"><span class="stat-label">古神石像</span><span class="stat-val idol-intact" id="hud-idol">沉睡中</span></div>
+      <div id="shark-alert" class="hidden">⚠️ 鯊魚暴怒環繞！<span id="shark-countdown">25.0</span>s</div>
     </div>
 
     <!-- Center crosshair -->
@@ -103,61 +109,39 @@
           <button type="button" class="wb-btn" id="wb-packs-plus">+</button>
         </div>
       </div>
+      <div class="wb-row">
+        <span class="wb-label">特種配件</span>
+        <div class="wb-ctrl">
+          <button type="button" class="wb-btn" id="wb-mod-minus">−</button>
+          <b id="wb-mod">➖ 無配件</b>
+          <button type="button" class="wb-btn" id="wb-mod-plus">+</button>
+        </div>
+      </div>
+      <div class="wb-mod-desc" id="wb-mod-desc">港口商店購買配件後可自由掛載</div>
       <div class="wb-actions">
         <button type="button" class="wb-action-primary" id="wb-craft-btn">製作（F）</button>
         <button type="button" class="wb-action-secondary" id="wb-exit-btn">離開（Esc）</button>
       </div>
-      <div class="wb-hint">滾輪／方向鍵亦可調整</div>
+      <div class="wb-hint">滾輪／方向鍵調包數與引信 · Z/C 切換配件</div>
     </div>
 
-    <!-- Developer Console Toggle Button -->
-    <button type="button" id="dev-toggle-btn" title="開啟開發者控制台 (~ / F1)">⚙ 控制台 (~)</button>
-
-    <!-- Developer Console Panel -->
-    <div id="dev-console" class="hidden">
-      <div class="dev-header">
-        <span>開發者控制台</span>
-        <button type="button" class="dev-close" id="dev-close-btn">✕</button>
+    <!-- Bow Helm & Tank-Style Engine Throttle HUD -->
+    <div id="helm-hud" class="hidden">
+      <div class="helm-header">
+        <span class="helm-title">⚓ 船頭駕駛台</span>
+        <span class="helm-speed" id="helm-speed">0.0 m/s</span>
       </div>
-      <div class="dev-section-title">引信（Fuse）各檔位秒數</div>
-      <div class="dev-fuse-grid">
-        <label>第1檔<input type="number" step="0.5" min="0.5" id="dev-fuse-0" /></label>
-        <label>第2檔<input type="number" step="0.5" min="0.5" id="dev-fuse-1" /></label>
-        <label>第3檔<input type="number" step="0.5" min="0.5" id="dev-fuse-2" /></label>
-        <label>第4檔<input type="number" step="0.5" min="0.5" id="dev-fuse-3" /></label>
-        <label>第5檔<input type="number" step="0.5" min="0.5" id="dev-fuse-4" /></label>
+      <div class="helm-gears" id="helm-gears">
+        <button type="button" class="helm-gear" data-gear="3">+3 全速</button>
+        <button type="button" class="helm-gear" data-gear="2">+2 巡航</button>
+        <button type="button" class="helm-gear" data-gear="1">+1 慢進</button>
+        <button type="button" class="helm-gear active" data-gear="0">0 停船</button>
+        <button type="button" class="helm-gear rev" data-gear="-1">-1 倒車</button>
       </div>
-      <div class="dev-section-title">基礎數值</div>
-      <div class="dev-grid">
-        <label>初始引信數<input type="number" step="1" min="1" id="dev-start-fuses" /></label>
-        <label>初始炸藥數<input type="number" step="1" min="1" id="dev-start-packs" /></label>
-        <label>最大蓄力秒數<input type="number" step="0.1" min="0.5" id="dev-max-charge" /></label>
-        <label>基礎投擲速度<input type="number" step="0.5" min="1" id="dev-throw-base" /></label>
-        <label>蓄力額外速度<input type="number" step="0.5" min="1" id="dev-throw-power" /></label>
-        <label>爆炸基礎半徑<input type="number" step="0.2" min="0.5" id="dev-blast-base" /></label>
-        <label>每包增加半徑<input type="number" step="0.1" min="0.1" id="dev-blast-pack" /></label>
-        <label>下沉基礎速度<input type="number" step="0.1" min="0.1" id="dev-sink-base" /></label>
-        <label>每包增加下沉<input type="number" step="0.05" min="0" id="dev-sink-pack" /></label>
-        <label>慢動作秒數<input type="number" step="0.5" min="0" id="dev-slowmo-dur" /></label>
-        <label>慢動作倍率<input type="number" step="0.02" min="0.05" max="1" id="dev-slowmo-scale" /></label>
-        <label>甲板移動速度<input type="number" step="0.2" min="1" id="dev-move-speed" /></label>
-        <label>潛望鏡升降速<input type="number" step="0.5" min="1" id="dev-peri-speed" /></label>
-        <label>鯊魚挑釁秒數<input type="number" step="0.5" min="1" id="dev-shark-taunt" /></label>
+      <div class="helm-actions">
+        <button type="button" class="wb-action-secondary" id="helm-exit-btn">鬆手回甲板（F）</button>
       </div>
-      <label class="dev-check">
-        <input type="checkbox" id="dev-shark-attack" />
-        <span>大白鯊主動攻擊玩家</span>
-      </label>
-      <label class="dev-check">
-        <input type="checkbox" id="dev-auto-track" checked />
-        <span>丟出炸彈後自動第三身追蹤（Space 結束）</span>
-      </label>
-      <div class="dev-actions">
-        <button type="button" id="dev-apply-btn" class="wb-action-primary">套用</button>
-        <button type="button" id="dev-reset-game-btn" class="wb-action-secondary">套用並重開</button>
-        <button type="button" id="dev-defaults-btn" class="wb-action-secondary">還原預設</button>
-      </div>
-      <div class="dev-hint">按 <b>~</b> 或 <b>F1</b> 開關控制台</div>
+      <div class="helm-hint"><b>W/S</b> 推拉速度桿 · <b>A/D</b> 轉舵 · <b>沒拉回 0 檔船會繼續開！</b></div>
     </div>
 
     <!-- Subtle bottom keybind bar -->
@@ -171,16 +155,70 @@
     </div>
 
     <!-- Notice when all 5 fuses are used -->
-    <div id="return-notice" class="hidden">引信全部用光！回船尾<b>船舵</b>按 <b>F</b> 結算戰果</div>
+    <div id="return-notice" class="hidden">引信全部用光！到船尾抄起<b>大啤酒瓶 🍺</b> 按 <b>F</b> 收工結算</div>
 
     <!-- Floating bomb-tracking camera badge -->
     <div id="track-badge" class="hidden"><b>Space</b> 返回甲板　·　滑鼠環視</div>
 
-    <!-- Floating comedic toast -->
-    <div id="toast" class="hidden"></div>
-
     <!-- Blast loot unboxing popup -->
     <div id="loot-popup" class="hidden"></div>
+  </div>
+
+  <!-- Floating comedic toast (visible across gameplay & menus) -->
+  <div id="toast" class="hidden"></div>
+
+  <!-- Developer Console Toggle Button & Panel (usable on menus & in-game!) -->
+  <button type="button" id="dev-toggle-btn" title="開啟開發者控制台 (~ / F1)">⚙ 控制台 (~)</button>
+  <div id="dev-console" class="hidden">
+    <div class="dev-header">
+      <span>開發者控制台</span>
+      <button type="button" class="dev-close" id="dev-close-btn">✕</button>
+    </div>
+    <div class="dev-section-title">引信（Fuse）各檔位秒數</div>
+    <div class="dev-fuse-grid">
+      <label>第1檔<input type="number" step="0.5" min="0.5" id="dev-fuse-0" /></label>
+      <label>第2檔<input type="number" step="0.5" min="0.5" id="dev-fuse-1" /></label>
+      <label>第3檔<input type="number" step="0.5" min="0.5" id="dev-fuse-2" /></label>
+      <label>第4檔<input type="number" step="0.5" min="0.5" id="dev-fuse-3" /></label>
+      <label>第5檔<input type="number" step="0.5" min="0.5" id="dev-fuse-4" /></label>
+    </div>
+    <div class="dev-section-title">基礎數值</div>
+    <div class="dev-grid">
+      <label>初始引信數<input type="number" step="1" min="1" id="dev-start-fuses" /></label>
+      <label>初始炸藥數<input type="number" step="1" min="1" id="dev-start-packs" /></label>
+      <label>最大蓄力秒數<input type="number" step="0.1" min="0.5" id="dev-max-charge" /></label>
+      <label>基礎投擲速度<input type="number" step="0.5" min="1" id="dev-throw-base" /></label>
+      <label>蓄力額外速度<input type="number" step="0.5" min="1" id="dev-throw-power" /></label>
+      <label>爆炸基礎半徑<input type="number" step="0.2" min="0.5" id="dev-blast-base" /></label>
+      <label>每包增加半徑<input type="number" step="0.1" min="0.1" id="dev-blast-pack" /></label>
+      <label>下沉基礎速度<input type="number" step="0.1" min="0.1" id="dev-sink-base" /></label>
+      <label>每包增加下沉<input type="number" step="0.05" min="0" id="dev-sink-pack" /></label>
+      <label>慢動作秒數<input type="number" step="0.5" min="0" id="dev-slowmo-dur" /></label>
+      <label>慢動作倍率<input type="number" step="0.02" min="0.05" max="1" id="dev-slowmo-scale" /></label>
+      <label>甲板移動速度<input type="number" step="0.2" min="1" id="dev-move-speed" /></label>
+      <label>潛望鏡升降速<input type="number" step="0.5" min="1" id="dev-peri-speed" /></label>
+      <label>鯊魚環繞秒數<input type="number" step="1" min="3" id="dev-shark-taunt" /></label>
+      <label>船體最大血量<input type="number" step="1" min="1" max="10" id="dev-ship-hp" /></label>
+      <label>鯊魚基礎血量<input type="number" step="10" min="10" max="1000" id="dev-shark-hp" /></label>
+      <label>全域恐懼倍率<input type="number" step="0.1" min="0" max="3" id="dev-fear-mult" /></label>
+    </div>
+    <label class="dev-check">
+      <input type="checkbox" id="dev-shark-attack" />
+      <span>大白鯊無故主動挑釁（關閉＝受傷才暴怒環繞 25s）</span>
+    </label>
+    <label class="dev-check">
+      <input type="checkbox" id="dev-auto-track" checked />
+      <span>丟出炸彈後自動第三身追蹤（Space 結束）</span>
+    </label>
+    <div class="dev-actions">
+      <button type="button" id="dev-apply-btn" class="wb-action-primary">套用</button>
+      <button type="button" id="dev-reset-game-btn" class="wb-action-secondary">套用並重開</button>
+      <button type="button" id="dev-defaults-btn" class="wb-action-secondary">還原預設</button>
+    </div>
+    <div class="dev-actions">
+      <button type="button" id="dev-grant-funds-btn" class="wb-action-secondary">+$500 測試資金並全解鎖關卡</button>
+    </div>
+    <div class="dev-hint">按 <b>~</b> 或 <b>F1</b> 開關控制台</div>
   </div>
 
   <!-- Start Screen -->
@@ -201,8 +239,12 @@
     <div class="campaign-card">
       <div class="campaign-header">
         <div><h2 id="port-title">選擇關卡</h2><p id="port-description">完成一星目標即可解鎖下一關。</p></div>
-        <div class="wallet">港口資金 <b id="port-wallet">$0</b></div>
+        <div class="port-wallet-row">
+          <div class="wallet">港口資金 <b id="port-wallet">$0</b></div>
+          <button id="port-refund-all-btn" type="button" class="secondary-btn hidden">一鍵全額退費</button>
+        </div>
       </div>
+      <div id="port-loadout-bar" class="port-loadout-bar"></div>
       <div id="stage-grid" class="stage-grid"></div>
       <div id="shop-grid" class="shop-grid hidden"></div>
       <div class="campaign-actions">
@@ -230,8 +272,8 @@
         <li>
           <span class="step-num">1</span>
           <div class="step-body">
-            <strong>組裝炸彈</strong>
-            <p>對著工作台按 <kbd>F</kbd>，自由搭配引信長度與炸藥包數，最多可預製 5 顆放桌上。</p>
+            <strong>灑誘餌桶與組裝炸彈</strong>
+            <p>先對工作台旁的<b>誘餌桶</b>按 <kbd>F</kbd> 拿起丟入海聚魚（壓制第 2 關起的魚群恐懼閃避）；再對工作台按 <kbd>F</kbd> 搭配引信、炸藥包數與購買的數量制配件。</p>
           </div>
         </li>
         <li>
@@ -258,8 +300,8 @@
         <li>
           <span class="step-num">5</span>
           <div class="step-body">
-            <strong>返航結算</strong>
-            <p>5 條引信用光後，空手到船尾<b>船舵</b>按 <kbd>F</kbd> 撤離並查看收據。</p>
+            <strong>船頭開船與船尾啤酒瓶收工</strong>
+            <p>到船頭對著<b>舵盤／速度推桿</b>按 <kbd>F</kbd> 掌舵（<kbd>W</kbd>/<kbd>S</kbd> 推拉 -1~+3 檔、<kbd>A</kbd>/<kbd>D</kbd> 轉向；沒拉回 0 檔離開船會繼續開！）。引信用光後到船尾對著<b>巨大啤酒瓶</b>按 <kbd>F</kbd> 回家喝一杯結算。</p>
           </div>
         </li>
       </ol>

@@ -5,7 +5,25 @@ import {oceanMaterial,burst} from './surf.js';
 import {planks,grimeTex,swimmer,poseSwimmer,touches} from './art.js';
 import * as THREE from 'three';
 import { sound } from './audio.js';
-import { stages, shopItems, loadProgress, saveProgress, isStageUnlocked, settleStage } from './campaign.js';
+import {
+  stages,
+  shopItems,
+  MOD_NONE,
+  getShopItem,
+  loadProgress,
+  saveProgress,
+  buyShopItem,
+  refundShopItem,
+  refundAllShopItems,
+  getOwnedLevel,
+  getBonusPacks,
+  getBonusFuses,
+  getBaitBucketCount,
+  createStageModStock,
+  getAvailableMods,
+  isStageUnlocked,
+  settleStage,
+} from './campaign.js';
 
 // ============================================================
 // Constants & Tuning
@@ -14,7 +32,7 @@ const BOAT_HALF_W = 2.6;
 const BOAT_HALF_L = 4.6;
 const DECK_Y = 0.65;
 const SEA_Y = 0.0;
-const SEABED_Y = -24.0;
+let SEABED_Y = -24.0;
 const EYE_HEIGHT = 1.65;
 const DROWNING_TIME = 5.0;
 
@@ -25,7 +43,7 @@ const DEFAULT_DEV_CONFIG = {
   startPacks: 10,
   maxChargeTime: 3.0,
   throwBaseSpeed: 6.5,
-  throwPowerSpeed: 23.0,
+  throwPowerSpeed: 25.0,
   blastBaseRadius: 4.2,
   blastRadiusPerPack: 1.45,
   sinkBaseRate: 0.9,
@@ -33,11 +51,14 @@ const DEFAULT_DEV_CONFIG = {
   slowmoDuration: 5.0, // real seconds
   slowmoScale: 0.18,
   moveSpeed: 5.2,
-  periscopeMoveSpeed: 6.0,
-  periscopeMinY: -22.5,
+  periscopeMoveSpeed: 6.5,
+  periscopeMinY: -30.5,
   periscopeMaxY: -1.0,
-  sharkTauntDuration: 8.0,
-  sharkAttackEnabled: false, // OFF by default (toggleable in dev console)
+  sharkTauntDuration: 25.0, // 25s enraged surround timer before ramming ship!
+  shipMaxHp: 3,
+  sharkBaseHp: 100,
+  globalFearMult: 1.0, // Multiplier for Stage 2+ global & local fish fear/dodging
+  sharkAttackEnabled: false, // OFF by default (only attacks when hurt, unless forced ON)
   autoTrackBomb: true, // Default ON: 3rd-person follow cam after throwing, press Space to stop
 };
 
@@ -47,45 +68,76 @@ const DEV_CONFIG = {
 };
 
 // Depth bands: shallow 0-5m, mid 5-12m, deep 12-22m, seabed 22m+
+// Scales are 70% of baseline for crisper sightlines; each species has its own local fear profile!
 const SPECIES_CONFIG = {
   sardine: {
     name: '沙丁魚',
     count: 85,
     depthMin: -4.2,
     depthMax: -1.4,
-    schoolRadius: 3.6,
+    schoolRadius: 3.0,
     speed: 4.8,
     score: 1,
     color: 0xd6e8f2,
     finColor: 0x6ba6c4,
-    scale: 0.9,
+    scale: 0.63,
+    fear: { sensitivity: 1.35, detectRadius: 11.5, fleeSpeed: 2.2, decay: 0.35 },
+  },
+  puffer: {
+    name: '刺河豚',
+    count: 0,
+    depthMin: -7.2,
+    depthMax: -2.6,
+    schoolRadius: 3.2,
+    speed: 3.8,
+    score: 32,
+    color: 0xb8b44a,
+    finColor: 0xe6d97a,
+    scale: 0.805,
+    fear: { sensitivity: 1.0, detectRadius: 9.5, fleeSpeed: 1.45, decay: 0.28 },
   },
   tuna: {
     name: '黃鰭鮪魚',
     count: 24,
     depthMin: -10.8,
     depthMax: -6.2,
-    schoolRadius: 4.2,
+    schoolRadius: 3.6,
     speed: 5.5,
-    score: 15,
+    score: 22,
     color: 0x3b6ea5,
     finColor: 0xffd43b,
-    scale: 1.85,
+    scale: 1.295,
+    fear: { sensitivity: 1.25, detectRadius: 14.5, fleeSpeed: 2.55, decay: 0.24 },
   },
   sunfish: {
     name: '翻車魚',
     count: 8,
     depthMin: -17.8,
     depthMax: -14.2,
-    schoolRadius: 5.0,
+    schoolRadius: 4.2,
     speed: 1.9,
     score: 120,
     color: 0x8da1b5,
     finColor: 0x667c94,
-    scale: 2.8,
+    scale: 1.96,
+    fear: { sensitivity: 0.55, detectRadius: 8.5, fleeSpeed: 1.35, decay: 0.22 },
+  },
+  oarfish: {
+    name: '深海皇帶魚',
+    count: 0,
+    depthMin: -27.5,
+    depthMax: -19.2,
+    schoolRadius: 4.6,
+    speed: 4.2,
+    score: 190,
+    color: 0xb8cce0,
+    finColor: 0xff2947,
+    scale: 1.575,
+    fear: { sensitivity: 1.45, detectRadius: 16.0, fleeSpeed: 2.35, decay: 0.20 },
   },
 };
 const SHARK_BOUNTY = 800;
+const ANGLER_BOUNTY = 650;
 
 // ============================================================
 // DOM refs
@@ -103,8 +155,17 @@ const drownDepthEl = document.getElementById('drown-depth');
 const hudScore = document.getElementById('hud-score');
 const hudFuses = document.getElementById('hud-fuses');
 const hudPacks = document.getElementById('hud-packs');
+const hudBuckets = document.getElementById('hud-buckets');
 const hudTable = document.getElementById('hud-table');
+const hudShip = document.getElementById('hud-ship');
+const hudThrottle = document.getElementById('hud-throttle');
 const hudShark = document.getElementById('hud-shark');
+const hudFearRow = document.getElementById('hud-fear-row');
+const hudFear = document.getElementById('hud-fear');
+const hudAnglerRow = document.getElementById('hud-angler-row');
+const hudAngler = document.getElementById('hud-angler');
+const hudIdolRow = document.getElementById('hud-idol-row');
+const hudIdol = document.getElementById('hud-idol');
 const sharkAlert = document.getElementById('shark-alert');
 const sharkCountdownEl = document.getElementById('shark-countdown');
 const interactPrompt = document.getElementById('interact-prompt');
@@ -121,8 +182,16 @@ const wbFuseMinusBtn = document.getElementById('wb-fuse-minus');
 const wbFusePlusBtn = document.getElementById('wb-fuse-plus');
 const wbPacksMinusBtn = document.getElementById('wb-packs-minus');
 const wbPacksPlusBtn = document.getElementById('wb-packs-plus');
+const wbModEl = document.getElementById('wb-mod');
+const wbModDescEl = document.getElementById('wb-mod-desc');
+const wbModMinusBtn = document.getElementById('wb-mod-minus');
+const wbModPlusBtn = document.getElementById('wb-mod-plus');
 const wbCraftBtn = document.getElementById('wb-craft-btn');
 const wbExitBtn = document.getElementById('wb-exit-btn');
+const helmHud = document.getElementById('helm-hud');
+const helmSpeedEl = document.getElementById('helm-speed');
+const helmExitBtn = document.getElementById('helm-exit-btn');
+const helmGearBtns = Array.from(document.querySelectorAll('#helm-gears .helm-gear'));
 
 const devToggleBtn = document.getElementById('dev-toggle-btn');
 const devConsole = document.getElementById('dev-console');
@@ -152,52 +221,103 @@ const restartBtn = document.getElementById('restart-btn');
 const portScreen = document.getElementById('port-screen');
 const stageGrid = document.getElementById('stage-grid');
 const shopGrid = document.getElementById('shop-grid');
+const portLoadoutBar = document.getElementById('port-loadout-bar');
+const portRefundAllBtn = document.getElementById('port-refund-all-btn');
+const devGrantFundsBtn = document.getElementById('dev-grant-funds-btn');
 const nextStageBtn = document.getElementById('next-stage-btn');
 // Some browsers deny localStorage for file:// pages. Session progress still works.
 let campaignStorage;
 try { campaignStorage = window.localStorage; } catch {}
 const progress = loadProgress(campaignStorage);
 let currentStage = stages[0];
+let currentPortTab = 'stages';
 let endingTimeout;
 
 function starText(count) {
   return '★'.repeat(count) + '☆'.repeat(3 - count);
 }
 
+function renderPortLoadout() {
+  const totalPacks = DEV_CONFIG.startPacks + getBonusPacks(progress);
+  const totalFuses = DEV_CONFIG.startFuses + getBonusFuses(progress);
+  const ownedBuckets = getOwnedLevel(progress, 'bait');
+  const mods = getAvailableMods(progress).filter((m) => m.id !== 'none');
+  const modHtml = mods.length
+    ? mods.map((m) => `<span class="loadout-chip">${m.icon} ${m.shortName} ×${getOwnedLevel(progress, m.id)}</span>`).join(' ')
+    : '<span style="color:#9ab8c7">尚未購買配件（每買 1 個 = 每關可用 1 個，支援 100% 全額退費）</span>';
+  portLoadoutBar.innerHTML = `<span>出航配置：<b>🧨 ${totalPacks} 包炸藥</b> · <b>🔥 ${totalFuses} 條引信</b> · <b>🪣 ${ownedBuckets} 桶誘餌</b></span><span>每關配件庫存：${modHtml}</span>`;
+}
+
 function showPort(tab = 'stages') {
+  currentPortTab = tab;
   clearTimeout(endingTimeout);
   clearMovementKeys();
   state.phase = 'port';
   state.devOpen = false;
   devConsole.classList.add('hidden');
+  helmHud.classList.add('hidden');
   endScreen.classList.add('hidden');
   startScreen.classList.add('hidden');
   portScreen.classList.remove('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
   const shopping = tab === 'shop';
-  document.getElementById('port-title').textContent = shopping ? '港口商店' : '選擇關卡';
+  document.getElementById('port-title').textContent = shopping ? '港口軍火與釣具商店' : '選擇出海關卡';
   document.getElementById('port-description').textContent = shopping
-    ? '商品預覽 · 功能開發中'
-    : '完成一星配額即可解鎖下一關。';
+    ? '提升出航上限、購買獨立誘餌桶或數量制炸彈配件（買幾個每關就帶幾個）！皆可 100% 免費退費重配。'
+    : '完成一星配額即可解鎖下一關；收集更多星星賺取港口資金！';
   document.getElementById('port-wallet').textContent = '$' + progress.wallet;
+  const anyOwned = shopItems.some((item) => getOwnedLevel(progress, item.id) > 0);
+  portRefundAllBtn.classList.toggle('hidden', !(shopping && anyOwned));
+  renderPortLoadout();
   stageGrid.classList.toggle('hidden', shopping);
   shopGrid.classList.toggle('hidden', !shopping);
   document.getElementById('port-stages-btn').classList.toggle('selected-tab', !shopping);
   document.getElementById('port-shop-btn').classList.toggle('selected-tab', shopping);
+
   stageGrid.innerHTML = stages.map((stage, index) => {
     const unlocked = isStageUnlocked(stage, progress);
-    const status = !stage.playable ? '規劃中' : unlocked ? '出海 ▶' : '尚未解鎖';
+    const status = !stage.playable ? '規劃中' : unlocked ? '揚帆出海 ▶' : '需前一關 ★ 解鎖';
     return `<button type="button" class="stage-card" data-stage="${stage.id}" ${unlocked ? '' : 'disabled'}>
-      <span class="stage-number">STAGE ${index + 1}</span>
+      <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:6px">
+        <span class="stage-number">STAGE ${index + 1}</span>
+        <span class="stage-badge">${stage.badge || ''}</span>
+      </div>
       <strong>${stage.title}</strong>
+      <p class="stage-subtitle">${stage.subtitle || ''}</p>
       <span class="stage-card-stars">${starText(progress.bestStars[stage.id] || 0)}</span>
-      <span class="stage-card-quota">${stage.playable ? stage.starScores.map((score, i) => '★'.repeat(i + 1) + ' $' + score).join('<br>') : '開發中'}</span>
+      <span class="stage-card-quota">${stage.playable ? stage.starScores.map((score, i) => '★'.repeat(i + 1) + ' $' + score + '（獎金 $' + stage.starRewards[i] + '）').join('<br>') : '開發中'}</span>
       <span class="stage-card-status">${status}</span></button>`;
   }).join('');
-  shopGrid.innerHTML = shopItems.map(item => `<div class="shop-item">
-    <span class="shop-icon">${item.icon}</span><div><strong>${item.name}</strong>
-    <p>${item.description}</p><span class="shop-planned">待定 · 即將推出</span></div>
-  </div>`).join('');
+
+  shopGrid.innerHTML = shopItems.map((item) => {
+    const level = getOwnedLevel(progress, item.id);
+    const maxed = level >= item.maxLevel;
+    const canBuy = !maxed && progress.wallet >= item.price;
+    const badge = item.kind === 'upgrade'
+      ? `等級 ${level}/${item.maxLevel}`
+      : item.kind === 'tool'
+        ? `每關攜帶 ${level}/${item.maxLevel} 桶`
+        : `每關庫存 ${level}/${item.maxLevel} 個`;
+    const buyLabel = maxed
+      ? '已達上限'
+      : `購買 +1（$${item.price}）`;
+    return `<div class="shop-item ${level > 0 ? 'owned' : ''}">
+      <div class="shop-item-top">
+        <span class="shop-icon">${item.icon}</span>
+        <div style="width:100%">
+          <div class="shop-title-row">
+            <strong>${item.name}</strong>
+            <span class="shop-tier-badge">${badge}</span>
+          </div>
+          <p>${item.description}</p>
+        </div>
+      </div>
+      <div class="shop-actions">
+        <button type="button" class="shop-buy-btn" data-buy="${item.id}" ${canBuy ? '' : 'disabled'}>${buyLabel}</button>
+        ${level > 0 ? `<button type="button" class="shop-refund-btn" data-refund="${item.id}">退 1 個 +$${item.price}</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
 }
 
 function beginStage(stage) {
@@ -249,7 +369,8 @@ const underLight = new THREE.DirectionalLight(0x6ee4ff, 0.95);
 underLight.position.set(-15, -5, -18);
 scene.add(underLight);
 
-// Sky Dome (bright sunny sky with crisp clouds)
+// Sky Dome (switches palette per stage!)
+let skyMat = null;
 function createSkyDome() {
   const geo = new THREE.SphereGeometry(220, 28, 16);
   const mat = new THREE.ShaderMaterial({
@@ -287,6 +408,7 @@ function createSkyDome() {
       }
     `,
   });
+  skyMat = mat;
   scene.add(new THREE.Mesh(geo, mat));
 
   // Sun disc
@@ -370,6 +492,7 @@ scene.add(seabed);
 
 // Seabed rocks & depth poles for visual reference
 const rockMat = new THREE.MeshStandardMaterial({ color: 0x3b4d52, roughness: 0.9 });
+const seabedRocks = [];
 for (let i = 0; i < 24; i++) {
   const r = new THREE.Mesh(new THREE.DodecahedronGeometry(1.2 + Math.random() * 2.2, 0), rockMat);
   const angle = Math.random() * Math.PI * 2;
@@ -377,33 +500,56 @@ for (let i = 0; i < 24; i++) {
   r.position.set(Math.cos(angle) * dist, SEABED_Y + 0.5, Math.sin(angle) * dist);
   r.scale.y = 0.65;
   scene.add(r);
+  seabedRocks.push(r);
 }
 
-// Physical depth-marker buoy lines (5m / 12m / 22m color-coded floats)
-function createDepthMarkerLine(x, z) {
-  const rope = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.035, 0.035, Math.abs(SEABED_Y), 6),
-    new THREE.MeshBasicMaterial({ color: 0xe6f2ff, transparent: true, opacity: 0.45 })
-  );
-  rope.position.set(x, SEABED_Y / 2, z);
-  scene.add(rope);
-
-  [
-    { y: 0, color: 0xff6b35, size: 0.42 },      // surface buoy
-    { y: -5, color: 0x2ef2d0, size: 0.34 },     // 5m shallow/mid
-    { y: -12, color: 0x288dff, size: 0.38 },    // 12m mid/deep
-    { y: -22, color: 0x7b5bff, size: 0.42 },    // 22m seabed boundary
-  ].forEach((m) => {
-    const f = new THREE.Mesh(
-      new THREE.SphereGeometry(m.size, 10, 8),
-      new THREE.MeshBasicMaterial({ color: m.color })
+// Physical depth-marker buoy lines (5m / 12m / 22m / 30m color-coded floats)
+const depthMarkerGroup = new THREE.Group();
+scene.add(depthMarkerGroup);
+function rebuildDepthMarkers() {
+  depthMarkerGroup.clear();
+  for (const [x, z] of [[6.2, -5.5], [-6.5, -10.0]]) {
+    const rope = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.035, 0.035, Math.abs(SEABED_Y), 6),
+      new THREE.MeshBasicMaterial({ color: 0xe6f2ff, transparent: true, opacity: 0.45 })
     );
-    f.position.set(x, m.y, z);
-    scene.add(f);
-  });
+    rope.position.set(x, SEABED_Y / 2, z);
+    depthMarkerGroup.add(rope);
+
+    const markers = [
+      { y: 0, color: 0xff6b35, size: 0.42 },      // surface buoy
+      { y: -5, color: 0x2ef2d0, size: 0.34 },     // 5m shallow/mid
+      { y: -12, color: 0x288dff, size: 0.38 },    // 12m mid/deep
+      { y: -22, color: 0x7b5bff, size: 0.42 },    // 22m deep/abyss
+    ];
+    if (SEABED_Y <= -29) {
+      markers.push({ y: -29, color: 0xff3b9a, size: 0.45 }); // 29m abyss trench marker
+    }
+    markers.forEach((m) => {
+      const f = new THREE.Mesh(
+        new THREE.SphereGeometry(m.size, 10, 8),
+        new THREE.MeshBasicMaterial({ color: m.color })
+      );
+      f.position.set(x, m.y, z);
+      depthMarkerGroup.add(f);
+    });
+  }
 }
-createDepthMarkerLine(6.2, -5.5);
-createDepthMarkerLine(-6.5, -10.0);
+rebuildDepthMarkers();
+
+function applyStageEnvironment() {
+  SEABED_Y = currentStage.seabedY ?? -24.0;
+  seabed.position.y = SEABED_Y;
+  seabed.material.color.setHex(currentStage.layout === 'trash-trench' ? 0x1c3f47 : 0x265b63);
+  for (const r of seabedRocks) r.position.y = SEABED_Y + 0.5;
+  rebuildDepthMarkers();
+  if (skyMat) {
+    skyMat.uniforms.topColor.value.setHex(currentStage.skyTop ?? 0x1f76d0);
+    skyMat.uniforms.horizonColor.value.setHex(currentStage.skyHorizon ?? 0xc4ebff);
+  }
+  sunLight.color.setHex(currentStage.sunColor ?? 0xfff4d4);
+  scene.background.setHex(currentStage.fogColor ?? 0x6ec6ff);
+}
 
 // ============================================================
 // Underwater Easter Eggs
@@ -473,10 +619,15 @@ function createEasterEggs() {
 }
 createEasterEggs();
 
-function spawnRubberDucks(origin) {
-  const duckMat = new THREE.MeshStandardMaterial({ color: 0xffe63b, roughness: 0.35 });
-  const beakMat = new THREE.MeshStandardMaterial({ color: 0xff7b00 });
-  for (let i = 0; i < 14; i++) {
+function spawnRubberDucks(origin, golden = false) {
+  const duckMat = new THREE.MeshStandardMaterial({
+    color: golden ? 0xffc812 : 0xffe63b,
+    metalness: golden ? 0.65 : 0.05,
+    roughness: golden ? 0.22 : 0.35,
+  });
+  const beakMat = new THREE.MeshStandardMaterial({ color: golden ? 0xff3b1f : 0xff7b00 });
+  const count = golden ? 16 : 14;
+  for (let i = 0; i < count; i++) {
     const g = new THREE.Group();
     const b = new THREE.Mesh(new THREE.SphereGeometry(0.32, 10, 8), duckMat);
     const h = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), duckMat);
@@ -497,22 +648,234 @@ function spawnRubberDucks(origin) {
       floatPhase: Math.random() * Math.PI * 2,
     });
   }
-  showToast('🦆 假寶箱噴出滿滿橡膠鴨！+$500');
+  if (!golden) showToast('🦆 假寶箱噴出滿滿橡膠鴨！+$500');
+}
+
+// ============================================================
+// Stage 2 Setpieces: Explosive Gas Barrels, Geysers & Eldritch Idol
+// ============================================================
+const gasBarrels = [];
+const geysers = [];
+let ancientIdol = null;
+
+function clearStageSetpieces() {
+  gasBarrels.forEach((b) => scene.remove(b.mesh));
+  gasBarrels.length = 0;
+  geysers.forEach((g) => scene.remove(g.mesh));
+  geysers.length = 0;
+  if (ancientIdol) {
+    scene.remove(ancientIdol.mesh);
+    ancientIdol = null;
+  }
+}
+
+function createStageSetpieces() {
+  clearStageSetpieces();
+  const feat = currentStage.features || {};
+
+  // 1. Floating Explosive Red Propane / Gas Barrels (chain-reaction surface hazards!)
+  if (feat.gasBarrels > 0) {
+    const redMat = new THREE.MeshStandardMaterial({ map: grimeTex('#c92a2a', '#4a1510', 2, 1), roughness: 0.55, metalness: 0.35 });
+    const bandMat = new THREE.MeshStandardMaterial({ color: 0xffd43b, roughness: 0.5, metalness: 0.25 });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x2a2f35, metalness: 0.6, roughness: 0.45 });
+    const spots = [
+      [-8.5, -8.5],
+      [9.2, -9.8],
+      [-3.2, -15.5],
+      [4.5, -18.2],
+      [-13.5, -17.0],
+      [13.8, -15.5],
+    ];
+    for (let i = 0; i < feat.gasBarrels; i++) {
+      const [bx, bz] = spots[i % spots.length];
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 1.38, 14), redMat);
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.555, 0.555, 0.28, 14), bandMat);
+      const topRim = new THREE.Mesh(new THREE.TorusGeometry(0.53, 0.05, 8, 14), rimMat);
+      topRim.rotation.x = Math.PI / 2;
+      topRim.position.y = 0.68;
+      const botRim = topRim.clone();
+      botRim.position.y = -0.68;
+      const valve = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.2, 8), bandMat);
+      valve.position.set(0.18, 0.78, 0);
+      g.add(body, stripe, topRim, botRim, valve);
+      g.rotation.z = 0.38 + (i % 2 ? -0.72 : 0.12);
+      g.position.set(bx, SEA_Y + 0.12, bz);
+      scene.add(g);
+      gasBarrels.push({
+        mesh: g,
+        pos: g.position.clone(),
+        vel: new THREE.Vector3((Math.random() - 0.5) * 0.6, 0, (Math.random() - 0.5) * 0.6),
+        phase: Math.random() * Math.PI * 2,
+        orbitAngle: Math.atan2(bz + 11, bx),
+        orbitRadius: Math.hypot(bx, bz + 11),
+        ignited: false,
+        fuseTimer: 0,
+        exploded: false,
+      });
+    }
+  }
+
+  // 2. Seabed Hydrothermal Geyser Vents (blast deep to trigger upward fish-flushing eruption!)
+  if (feat.geysers > 0) {
+    const ventMat = new THREE.MeshStandardMaterial({ color: 0x2c353d, roughness: 0.92 });
+    const magmaMat = new THREE.MeshBasicMaterial({ color: 0xff6b1a });
+    const ventCoords = [[-8.5, -18.5], [8.8, -22.0]];
+    for (let i = 0; i < feat.geysers; i++) {
+      const [vx, vz] = ventCoords[i % ventCoords.length];
+      const g = new THREE.Group();
+      const cone = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 2.5, 1.8, 10), ventMat);
+      cone.position.y = 0.9;
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.85, 0.25, 10), magmaMat);
+      core.position.y = 1.74;
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.05, 0.14, 8, 14),
+        new THREE.MeshBasicMaterial({ color: 0xff922b })
+      );
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 1.78;
+      g.add(cone, core, ring);
+      g.position.set(vx, SEABED_Y, vz);
+      scene.add(g);
+      geysers.push({
+        mesh: g,
+        core,
+        pos: new THREE.Vector3(vx, SEABED_Y + 1.4, vz),
+        eruptTimer: 0,
+        rewarded: false,
+      });
+    }
+  }
+
+  // 3. Sunken Eldritch Ancient Idol (multi-bomb secret seabed boss objective!)
+  if (feat.ancientIdol) {
+    const g = new THREE.Group();
+    const stoneMat = new THREE.MeshStandardMaterial({
+      map: grimeTex('#243834', '#121820', 2, 2),
+      roughness: 0.82,
+      metalness: 0.18,
+    });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xc75cff });
+    const pedestal = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.6, 1.1, 8), stoneMat);
+    pedestal.position.y = 0.55;
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.5, 1.6), stoneMat);
+    torso.position.y = 2.3;
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(1.25, 0), stoneMat);
+    head.position.y = 4.1;
+    g.add(pedestal, torso, head);
+    // 3 Glowing Eldritch Eyes
+    for (const [ex, ey] of [[-0.42, 4.1], [0.42, 4.1], [0, 4.52]]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 8), eyeMat);
+      eye.position.set(ex, ey, 1.05);
+      g.add(eye);
+    }
+    // Tentacle carvings around pedestal
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2 + 0.4;
+      const tent = new THREE.Mesh(new THREE.ConeGeometry(0.28, 1.8, 6), stoneMat);
+      tent.position.set(Math.cos(ang) * 1.45, 1.5, Math.sin(ang) * 1.45);
+      tent.rotation.z = Math.cos(ang) * 0.35;
+      g.add(tent);
+    }
+    const aura = new THREE.Mesh(
+      new THREE.TorusGeometry(2.5, 0.09, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xb94cff, transparent: true, opacity: 0.55 })
+    );
+    aura.rotation.x = Math.PI / 2;
+    aura.position.y = 0.35;
+    g.add(aura);
+    g.position.set(0, SEABED_Y, -19.5);
+    scene.add(g);
+    ancientIdol = {
+      mesh: g,
+      head,
+      aura,
+      eyeMat,
+      pos: new THREE.Vector3(0, SEABED_Y + 2.5, -19.5),
+      hp: 160,
+      maxHp: 160,
+      destroyed: false,
+      floatingHead: false,
+      vel: new THREE.Vector3(),
+      angVel: new THREE.Vector3(),
+    };
+  }
 }
 
 // ============================================================
 // Boat, Workbench, Periscope & Steering Wheel
 // ============================================================
 const boatGroup = new THREE.Group();
+boatGroup.rotation.order = 'YXZ';
 scene.add(boatGroup);
+
+// Boat Driving Navigation State (Tank/Telegraph Throttle + Steering + Water Inertia!)
+const THROTTLE_GEARS = {
+  '-1': { label: '-1 倒車', speed: -3.8 },
+  '0': { label: '0 停船', speed: 0.0 },
+  '1': { label: '+1 慢進', speed: 3.2 },
+  '2': { label: '+2 巡航', speed: 6.2 },
+  '3': { label: '+3 全速', speed: 9.5 },
+};
+const BOAT_MAX_RANGE = 60.0;
+const boatNav = {
+  pos: new THREE.Vector3(0, 0, 0),
+  yaw: 0,
+  speed: 0,
+  angVel: 0,
+  throttle: 0, // -1, 0, 1, 2, 3 (stays engaged even if player leaves the helm!)
+  steerVisual: 0,
+  vel: new THREE.Vector3(0, 0, 0),
+  wakeTimer: 0,
+  boundaryToastCd: 0,
+};
+
+function boatLocalToWorld(localVec, out = new THREE.Vector3()) {
+  const c = Math.cos(boatNav.yaw);
+  const s = Math.sin(boatNav.yaw);
+  out.set(
+    boatNav.pos.x + localVec.x * c + localVec.z * s,
+    boatGroup.position.y + localVec.y,
+    boatNav.pos.z - localVec.x * s + localVec.z * c
+  );
+  return out;
+}
+
+function worldToBoatLocal(worldVec, out = new THREE.Vector3()) {
+  const dx = worldVec.x - boatNav.pos.x;
+  const dz = worldVec.z - boatNav.pos.z;
+  const c = Math.cos(boatNav.yaw);
+  const s = Math.sin(boatNav.yaw);
+  out.set(
+    dx * c - dz * s,
+    worldVec.y - boatGroup.position.y,
+    dx * s + dz * c
+  );
+  return out;
+}
+
+function getPlayerWorldPos(out = new THREE.Vector3()) {
+  if (!state.inWater && state.boatAlive) {
+    return boatLocalToWorld(player.pos, out);
+  }
+  return out.copy(player.pos);
+}
+
+function getPlayerEyeWorldPos(out = new THREE.Vector3()) {
+  getPlayerWorldPos(out);
+  out.y += EYE_HEIGHT;
+  return out;
+}
 
 const woodMat = new THREE.MeshStandardMaterial({ map: planks(), roughness: 0.92 });
 const darkWoodMat = new THREE.MeshStandardMaterial({ map: grimeTex('#36291e', '#17120d', 2, 2), roughness: 0.95 });
 const metalMat = new THREE.MeshStandardMaterial({ map: grimeTex('#495054', '#592e18', 2, 2), metalness: 0.45, roughness: 0.72 });
 const railMat = new THREE.MeshStandardMaterial({ map: grimeTex('#8b8678', '#52321b', 4, 1), roughness: 0.88 });
 
-let workbenchMesh, periscopeMesh, wheelMesh, wheelSpokes;
+let workbenchMesh, baitStandMesh, periscopeMesh, wheelMesh, wheelSpokes, throttleLeverMesh, throttleHandlePivot, beerBottleMesh;
 const tableSupplyGroup = new THREE.Group();
+const baitStandGroup = new THREE.Group();
+const activeBuckets = [];
 
 function buildBoat() {
   boatGroup.clear();
@@ -590,6 +953,19 @@ function buildBoat() {
   boatGroup.add(wbGroup);
   workbenchMesh = wbGroup;
 
+  // --- Separate Lure / Chum Bucket Crate right next to the workbench ---
+  const standGroup = new THREE.Group();
+  const crate = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.56, 0.92), darkWoodMat);
+  crate.position.y = 0.28;
+  crate.castShadow = true;
+  crate.receiveShadow = true;
+  const crateRim = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.06, 0.98), woodMat);
+  crateRim.position.y = 0.58;
+  standGroup.add(crate, crateRim, baitStandGroup);
+  standGroup.position.set(-1.65, DECK_Y, 1.25);
+  boatGroup.add(standGroup);
+  baitStandMesh = standGroup;
+
   // --- Inverted Periscope (Right front side of deck) ---
   const periGroup = new THREE.Group();
   const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.15, 2.4, 12), metalMat);
@@ -616,23 +992,97 @@ function buildBoat() {
   boatGroup.add(periGroup);
   periscopeMesh = periGroup;
 
-  // --- Steering Wheel (Rear center) ---
+  // --- Bow Helm Station: Steering Wheel + Tank-Style Engine Throttle Lever (Front center) ---
   const wheelGroup = new THREE.Group();
-  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.05, 0.45), darkWoodMat);
+  const stand = new THREE.Mesh(new THREE.BoxGeometry(0.56, 1.05, 0.5), darkWoodMat);
   stand.position.y = 0.52;
+  const brassHub = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.12, 0.14, 12), brass);
+  brassHub.rotation.x = Math.PI / 2;
+  brassHub.position.set(0, 1.12, 0.25);
   wheelSpokes = new THREE.Group();
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.05, 8, 18), woodMat);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.048, 8, 20), woodMat);
   wheelSpokes.add(rim);
   for (let i = 0; i < 6; i++) {
-    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.96, 6), woodMat);
+    const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.98, 6), woodMat);
     spoke.rotation.z = (i * Math.PI) / 3;
     wheelSpokes.add(spoke);
   }
-  wheelSpokes.position.set(0, 1.12, -0.26);
-  wheelGroup.add(stand, wheelSpokes);
-  wheelGroup.position.set(0, DECK_Y, 3.35);
+  wheelSpokes.position.set(0, 1.12, 0.29);
+  wheelGroup.add(stand, brassHub, wheelSpokes);
+  wheelGroup.position.set(-0.08, DECK_Y, -3.55);
   boatGroup.add(wheelGroup);
   wheelMesh = wheelGroup;
+
+  // Tank / Engine-Telegraph Throttle Lever right beside the bow steering wheel!
+  const leverGroup = new THREE.Group();
+  const leverBase = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.92, 0.42), metalMat);
+  leverBase.position.y = 0.46;
+  const quadrant = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 16, 1, false, 0, Math.PI), brass);
+  quadrant.rotation.z = Math.PI / 2;
+  quadrant.rotation.x = -Math.PI / 2;
+  quadrant.position.set(0, 0.92, 0);
+  // Notch ticks showing gears (-1 red, 0 white, +1..+3 green/yellow)
+  [-1, 0, 1, 2, 3].forEach((g) => {
+    const ang = -g * 0.28;
+    const tickMat = new THREE.MeshStandardMaterial({
+      color: g < 0 ? 0xff4433 : g === 0 ? 0xffffff : g === 3 ? 0xffb833 : 0x5be882,
+      emissive: g < 0 ? 0x440800 : g === 0 ? 0x222222 : 0x103818,
+    });
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.035, 0.035), tickMat);
+    tick.position.set(0, 0.92 + Math.cos(ang) * 0.23, Math.sin(ang) * 0.23);
+    leverGroup.add(tick);
+  });
+  throttleHandlePivot = new THREE.Group();
+  throttleHandlePivot.position.set(0, 0.92, 0);
+  const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.48, 8), metalMat);
+  rod.position.y = 0.24;
+  const knob = new THREE.Mesh(
+    new THREE.SphereGeometry(0.072, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0xe63524, roughness: 0.35, metalness: 0.15 })
+  );
+  knob.position.y = 0.5;
+  throttleHandlePivot.add(rod, knob);
+  leverGroup.add(leverBase, quadrant, throttleHandlePivot);
+  leverGroup.position.set(0.56, DECK_Y, -3.55);
+  boatGroup.add(leverGroup);
+  throttleLeverMesh = leverGroup;
+
+  // --- Giant Beer Bottle at the Stern (Rear center = Go home & crack a cold one / End Stage!) ---
+  const beerGroup = new THREE.Group();
+  const cooler = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.42, 0.72), darkWoodMat);
+  cooler.position.y = 0.21;
+  cooler.castShadow = true;
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x1e6b34,
+    emissive: 0x07210e,
+    roughness: 0.22,
+    metalness: 0.18,
+  });
+  const labelMat = new THREE.MeshStandardMaterial({
+    color: 0xf4c44e,
+    emissive: 0x3b2605,
+    roughness: 0.55,
+  });
+  const capMat = new THREE.MeshStandardMaterial({ color: 0xf24a38, metalness: 0.45, roughness: 0.35 });
+  const bBody = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.33, 0.88, 16), glassMat);
+  bBody.position.y = 0.86;
+  const bShoulder = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.32, 0.34, 16), glassMat);
+  bShoulder.position.y = 1.47;
+  const bNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.11, 0.34, 14), glassMat);
+  bNeck.position.y = 1.81;
+  const bLip = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.022, 8, 14), glassMat);
+  bLip.rotation.x = Math.PI / 2;
+  bLip.position.y = 1.97;
+  const bCap = new THREE.Mesh(new THREE.CylinderGeometry(0.112, 0.118, 0.06, 14), capMat);
+  bCap.position.y = 2.01;
+  const bLabel = new THREE.Mesh(new THREE.CylinderGeometry(0.328, 0.332, 0.38, 16), labelMat);
+  bLabel.position.y = 0.88;
+  const bStripe = new THREE.Mesh(new THREE.CylinderGeometry(0.334, 0.336, 0.09, 16), capMat);
+  bStripe.position.y = 0.88;
+  beerGroup.add(cooler, bBody, bShoulder, bNeck, bLip, bCap, bLabel, bStripe);
+  beerGroup.position.set(0, DECK_Y, 3.35);
+  boatGroup.add(beerGroup);
+  beerBottleMesh = beerGroup;
 }
 buildBoat();
 
@@ -649,9 +1099,96 @@ const glowMat=new THREE.SpriteMaterial({map:new THREE.CanvasTexture(glow),blendi
 const handGlow=glowMat.clone();
 handGlow.depthTest=false;
 handGlow.opacity=.22;
-// Create a 3D bomb mesh with scaled dynamite sticks & Western-style rope fuse
-function createBombMesh(packs, fuseLen, isBurning = false) {
+function addBombModMesh(g, mod, radius, height) {
+  if (!mod || mod === 'none') return;
+  if (mod === 'sinker') {
+    // Heavy octagonal cast-iron sinker weight strapped below the bomb
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0x262b30, metalness: 0.72, roughness: 0.42 });
+    const ringMat = new THREE.MeshStandardMaterial({ color: 0xd9a13b, metalness: 0.5, roughness: 0.35 });
+    const weight = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.78 + 0.03, radius * 1.12 + 0.045, 0.14, 8), ironMat);
+    weight.position.y = -0.075;
+    const hook = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.009, 6, 12), ringMat);
+    hook.position.y = 0.0;
+    g.add(weight, hook);
+  } else if (mod === 'float') {
+    // Bright red-and-white inflatable buoy balloon tethered beside the top!
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xff3b2f, roughness: 0.3 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf7f9fc, roughness: 0.35 });
+    const balloon = new THREE.Mesh(new THREE.SphereGeometry(0.145, 12, 10), redMat);
+    balloon.scale.set(1, 1.18, 1);
+    balloon.position.set(radius + 0.13, height + 0.14, 0);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.148, 0.055, 12), whiteMat);
+    band.position.copy(balloon.position);
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.007, 0.007, 0.22, 6), twine);
+    cord.position.set(radius * 0.6 + 0.06, height + 0.01, 0);
+    cord.rotation.z = -0.55;
+    g.add(balloon, band, cord);
+  } else if (mod === 'bait') {
+    // Bulging green chum mesh pouch dripping smelly fish nuggets!
+    const sackMat = new THREE.MeshStandardMaterial({ color: 0x5c7d32, roughness: 0.88 });
+    const chumMat = new THREE.MeshStandardMaterial({ color: 0x9be84a, emissive: 0x1c3d08, roughness: 0.5 });
+    const sack = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), sackMat);
+    sack.scale.set(0.95, 1.25, 0.95);
+    sack.position.set(radius + 0.075, height * 0.48, 0.02);
+    g.add(sack);
+    for (let i = 0; i < 3; i++) {
+      const lump = new THREE.Mesh(new THREE.SphereGeometry(0.036, 7, 6), chumMat);
+      lump.position.set(radius + 0.12, height * (0.34 + i * 0.14), (i - 1) * 0.045);
+      g.add(lump);
+    }
+  } else if (mod === 'disguise') {
+    // Goofy oversized plastic fish-head mask worn over the bomb!
+    const maskMat = new THREE.MeshStandardMaterial({ color: 0x36b596, roughness: 0.35 });
+    const lipMat = new THREE.MeshStandardMaterial({ color: 0xf08c7d, roughness: 0.4 });
+    const eyeWhite = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const eyePupil = new THREE.MeshBasicMaterial({ color: 0x111111 });
+    const head = new THREE.Mesh(new THREE.ConeGeometry(radius + 0.11, 0.28, 12), maskMat);
+    head.position.set(0, height * 0.45, 0);
+    const lips = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.055, 0.026, 8, 14), lipMat);
+    lips.rotation.x = Math.PI / 2;
+    lips.position.set(0, height * 0.45 - 0.12, 0);
+    g.add(head, lips);
+    for (const s of [-1, 1]) {
+      const ew = new THREE.Mesh(new THREE.SphereGeometry(0.045, 8, 8), eyeWhite);
+      ew.position.set(s * (radius + 0.065), height * 0.49, 0.055);
+      const ep = new THREE.Mesh(new THREE.SphereGeometry(0.024, 8, 8), eyePupil);
+      ep.position.set(s * 0.018, 0.005, 0.032);
+      ew.add(ep);
+      g.add(ew);
+    }
+  } else if (mod === 'firecrackers') {
+    // Belt of 6 bright red-and-gold mini firecrackers strapped around the waist!
+    const fcRed = new THREE.MeshStandardMaterial({ color: 0xd91e1e, roughness: 0.5 });
+    const fcGold = new THREE.MeshStandardMaterial({ color: 0xffd43b, metalness: 0.4, roughness: 0.35 });
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const fc = new THREE.Group();
+      const cyl = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.15, 8), fcRed);
+      const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.026, 8), fcGold);
+      tip.position.y = 0.07;
+      fc.add(cyl, tip);
+      fc.position.set(Math.cos(ang) * (radius + 0.032), height * 0.5, Math.sin(ang) * (radius + 0.032));
+      fc.rotation.z = Math.sin(ang) * 0.18;
+      g.add(fc);
+    }
+  } else if (mod === 'sonic') {
+    // Gleaming brass megaphone horn bolted to the side!
+    const hornMat = new THREE.MeshStandardMaterial({ color: 0xf0b23a, metalness: 0.65, roughness: 0.28 });
+    const horn = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.22, 12, 1, true), hornMat);
+    horn.rotation.z = -Math.PI / 2;
+    horn.position.set(radius + 0.11, height * 0.52, 0);
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.038, 0.09, 10), hornMat);
+    body.rotation.z = Math.PI / 2;
+    body.position.set(radius + 0.02, height * 0.52, 0);
+    g.add(horn, body);
+  }
+}
+
+// Create a 3D bomb mesh with scaled dynamite sticks, Western-style rope fuse & optional shop attachment
+function createBombMesh(packs, fuseLen, isBurning = false, mod = 'none') {
   const g = new THREE.Group();
+  let bundleRadius = 0.05;
+  let bundleHeight = 0.14;
 
   if (packs === 0) {
     // Just a lonely Western rope fuse!
@@ -660,7 +1197,9 @@ function createBombMesh(packs, fuseLen, isBurning = false) {
   } else {
     const count = Math.min(packs, 10);
     const radius = count===1 ? 0.049:count<=4 ? 0.105:count<=7 ? 0.138:.168;
-    const height = 0.28 + packs * 0.016;
+    const height = 0.28 + Math.min(packs, 12) * 0.016;
+    bundleRadius = radius;
+    bundleHeight = height;
     for (let i = 0; i < count; i++) {
       const stick = stickMesh(.048,height);
       if (count === 1) {
@@ -675,6 +1214,8 @@ function createBombMesh(packs, fuseLen, isBurning = false) {
     }
     bind(g,radius,height,count);
   }
+
+  addBombModMesh(g, mod, bundleRadius, bundleHeight);
 
   // Western-style fuse rope: longer fuse = genuinely longer winding/coiled wire (NOT a scaled-up stub!)
   const baseY = packs === 0 ? 0.06 : 0.28 + packs * 0.016;
@@ -758,50 +1299,133 @@ function createBombMesh(packs, fuseLen, isBurning = false) {
   return g;
 }
 
+function getSelectedWbMod() {
+  const mods = getAvailableMods(progress, state.modStock);
+  const idx = ((state.wbModIdx % mods.length) + mods.length) % mods.length;
+  state.wbModIdx = idx;
+  return mods[idx] || MOD_NONE;
+}
+
+function getModLabel(modId) {
+  if (!modId || modId === 'none') return '';
+  const item = getShopItem(modId);
+  return item ? ` · ${item.icon}${item.shortName}` : '';
+}
+
+// 3D Chum / Lure Bucket mesh (galvanized red-striped bucket brimming with glowing green fish chum!)
+function createBaitBucketMesh(scale = 1.0) {
+  const g = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0xbec9cf, metalness: 0.48, roughness: 0.45 });
+  const stripeMat = new THREE.MeshStandardMaterial({ color: 0xd93a2b, roughness: 0.5 });
+  const chumMat = new THREE.MeshStandardMaterial({ color: 0x8be63c, emissive: 0x1e4a0a, roughness: 0.55 });
+  const chunkMat = new THREE.MeshStandardMaterial({ color: 0xc95a4b, roughness: 0.65 });
+
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.135, 0.34, 12), bodyMat);
+  body.position.y = 0.17;
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(0.168, 0.155, 0.085, 12), stripeMat);
+  stripe.position.y = 0.2;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.014, 6, 14), bodyMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.y = 0.34;
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.01, 6, 14, Math.PI), metalMat);
+  handle.position.y = 0.33;
+  const chum = new THREE.Mesh(new THREE.CylinderGeometry(0.162, 0.15, 0.07, 10), chumMat);
+  chum.position.y = 0.31;
+  g.add(body, stripe, rim, handle, chum);
+
+  for (let i = 0; i < 4; i++) {
+    const ang = (i / 4) * Math.PI * 2 + 0.4;
+    const lump = new THREE.Mesh(new THREE.SphereGeometry(0.042, 6, 5), i % 2 === 0 ? chunkMat : chumMat);
+    lump.position.set(Math.cos(ang) * 0.068, 0.35 + (i % 2) * 0.015, Math.sin(ang) * 0.068);
+    g.add(lump);
+  }
+  g.scale.setScalar(scale);
+  return g;
+}
+
+function refreshBaitBucketStand() {
+  baitStandGroup.clear();
+  const count = Math.min(Math.max(0, state.baitBucketsLeft), 6);
+  const offsets = [
+    [-0.22, 0.61, -0.2],
+    [0.22, 0.61, -0.2],
+    [-0.22, 0.61, 0.22],
+    [0.22, 0.61, 0.22],
+    [0, 0.96, -0.04],
+    [0, 0.96, 0.26],
+  ];
+  for (let i = 0; i < count; i++) {
+    const bMesh = createBaitBucketMesh(0.95);
+    const [x, y, z] = offsets[i];
+    bMesh.position.set(x, y, z);
+    bMesh.rotation.y = i * 1.1;
+    baitStandGroup.add(bMesh);
+  }
+}
+
 // Refresh workbench tabletop raw supplies
 function refreshWorkbenchSupplies() {
   tableSupplyGroup.clear();
 
-  // Remaining dynamite packs pile
-  for (let i = 0; i < state.packsLeft; i++) {
+  const craftingPreview = state.mode === 'workbench' && state.fusesLeft > 0;
+  const usedPacks = craftingPreview ? Math.min(Math.max(0, state.wbPacks), state.packsLeft) : 0;
+  const usedFuses = craftingPreview ? 1 : 0;
+
+  // Remaining dynamite packs pile (minus packs currently on the preview bomb)
+  const showPacks = Math.min(Math.max(0, state.packsLeft - usedPacks), 25);
+  for (let i = 0; i < showPacks; i++) {
     const stick = stickMesh(.055,.32);
     const col = i % 5;
     const row = Math.floor(i / 5);
-    stick.position.set(-0.42 + col * 0.12, 1.04 + row * 0.11, 0.72);
+    stick.position.set(-0.42 + col * 0.12, 1.04 + row * 0.1, 0.72);
     stick.rotation.x = Math.PI / 2;
     tableSupplyGroup.add(stick);
   }
 
-  // Remaining Western fuses coiled on table
-  for (let i = 0; i < state.fusesLeft; i++) {
-    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.018, 6, 14), twine);
+  // Remaining Western fuses coiled on table (minus the 1 fuse on the preview bomb)
+  const showFuses = Math.min(Math.max(0, state.fusesLeft - usedFuses), 10);
+  for (let i = 0; i < showFuses; i++) {
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.017, 6, 14), twine);
     coil.rotation.x = Math.PI / 2;
-    coil.position.set(-0.32 + i * 0.18, 1.0, 0.25);
+    const col = i % 5;
+    const row = Math.floor(i / 5);
+    coil.position.set(-0.34 + col * 0.175, 1.0 + row * 0.045, 0.25 - row * 0.16);
     tableSupplyGroup.add(coil);
   }
 
   // Preview bomb in workbench mode
-  if (state.mode === 'workbench' && state.fusesLeft > 0) {
+  if (craftingPreview) {
     const fuseLen = DEV_CONFIG.fuseOptions[state.wbFuseIdx];
-    const preview = createBombMesh(state.wbPacks, fuseLen, false);
-    preview.position.set(0.15, 0.98, -0.15);
+    const modItem = getSelectedWbMod();
+    const preview = createBombMesh(usedPacks, fuseLen, false, modItem.id);
+    preview.position.set(0.15, 0.98 + (modItem.id === 'sinker' ? 0.14 : 0), -0.15);
     tableSupplyGroup.add(preview);
   }
 }
 
-// Handheld bomb viewmodel attached to camera
+// Handheld bomb or chum bucket viewmodel attached to camera
 let handBombMesh = null;
+let handBucketMesh = null;
 function updateHandBombMesh() {
   if (handBombMesh) {
     camera.remove(handBombMesh);
     handBombMesh = null;
   }
+  if (handBucketMesh) {
+    camera.remove(handBucketMesh);
+    handBucketMesh = null;
+  }
   if (state.heldBomb) {
-    handBombMesh = createBombMesh(state.heldBomb.packs, state.heldBomb.fuseTotal, state.heldBomb.lit);
+    handBombMesh = createBombMesh(state.heldBomb.packs, state.heldBomb.fuseTotal, state.heldBomb.lit, state.heldBomb.mod || 'none');
     handBombMesh.position.set(0.36, -0.34, -0.68);
     handBombMesh.rotation.set(0.12, -0.35, 0.08);
     handBombMesh.getObjectByName('fuseGlow').material=handGlow;
     camera.add(handBombMesh);
+  } else if (state.heldBucket) {
+    handBucketMesh = createBaitBucketMesh(0.92);
+    handBucketMesh.position.set(0.38, -0.44, -0.72);
+    handBucketMesh.rotation.set(0.14, -0.25, 0.08);
+    camera.add(handBucketMesh);
   }
 }
 
@@ -815,56 +1439,148 @@ function spawnAllFish() {
   fishes.forEach((f) => scene.remove(f.mesh));
   fishes.length = 0;
 
+  const isStage2Plus = Boolean(currentStage.fearEnabled);
   Object.entries(SPECIES_CONFIG).forEach(([species, cfg]) => {
-    const schoolCenter = new THREE.Vector3(
-      (Math.random() - 0.5) * 14,
-      (cfg.depthMin + cfg.depthMax) / 2,
-      -10 - Math.random() * 14
-    );
-    for (let i = 0; i < cfg.count; i++) {
-      const mesh = swimmer(species,cfg.scale,cfg.finColor);
-      const pos = schoolCenter.clone().add(
+    const count = currentStage.speciesCounts?.[species] ?? cfg.count;
+    if (!count || count <= 0) return;
+
+    // Split each species into a closer school AND farther outer schools so players have to aim harder or lure them in!
+    const podCount = count >= 18 ? 3 : count >= 6 ? 2 : 1;
+    const pods = [];
+    for (let p = 0; p < podCount; p++) {
+      const isFar = p > 0;
+      const dist = isFar
+        ? (isStage2Plus ? 24 + Math.random() * 11 : 21 + Math.random() * 10)
+        : (10 + Math.random() * 7);
+      // Fan across the front & sides of the boat so far schools aren't hidden behind the stern
+      const angle = isFar
+        ? (p === 1 ? -0.95 - Math.random() * 0.55 : 0.75 + Math.random() * 0.7)
+        : (Math.random() - 0.5) * 1.1;
+      const center = new THREE.Vector3(
+        Math.sin(angle) * dist,
+        (cfg.depthMin + cfg.depthMax) / 2,
+        -Math.cos(angle) * dist - (isFar ? 4 : 2)
+      );
+      pods.push({
+        center,
+        homeRadius: isFar ? 11.5 : 9.5,
+      });
+    }
+
+    for (let i = 0; i < count; i++) {
+      const pod = pods[i % pods.length];
+      const mesh = swimmer(species, cfg.scale, cfg.finColor);
+      const pos = pod.center.clone().add(
         new THREE.Vector3(
-          (Math.random() - 0.5) * cfg.schoolRadius * (1.9+cfg.scale),
+          (Math.random() - 0.5) * cfg.schoolRadius * (1.8 + cfg.scale),
           (Math.random() - 0.5) * 1.4,
-          (Math.random() - 0.5) * cfg.schoolRadius * (1.9+cfg.scale)
+          (Math.random() - 0.5) * cfg.schoolRadius * (1.8 + cfg.scale)
         )
       );
       mesh.position.copy(pos);
       scene.add(mesh);
       fishes.push({
         species,
-        tail:mesh.getObjectByName("tail"),phase:Math.random()*6.28,
+        tail: mesh.getObjectByName('tail'),
+        phase: Math.random() * 6.28,
         mesh,
         pos,
+        homePos: pod.center.clone(),
+        homeRadius: pod.homeRadius,
         vel: new THREE.Vector3(Math.random() - 0.5, 0, Math.random() - 0.5).normalize().multiplyScalar(cfg.speed),
         angVel: new THREE.Vector3(),
         ragdoll: false,
         alive: true,
         scored: false,
         inBoat: false,
+        sonicLiftTimer: 0,
+        puffRatio: 0,
+        localFear: 0,
       });
     }
   });
 }
 
-// Great White Shark
+// Stage 2 Armored Bomb-Swallowing Giant Anglerfish Bosses
+const anglers = [];
+function createAnglers() {
+  anglers.forEach((a) => scene.remove(a.mesh));
+  anglers.length = 0;
+  const count = currentStage.features?.anglerCount || 0;
+  for (let i = 0; i < count; i++) {
+    const mesh = swimmer('angler', 1.855, 0x3b5848);
+    const bellyGlow = new THREE.Mesh(
+      new THREE.SphereGeometry(0.42, 10, 8),
+      new THREE.MeshBasicMaterial({
+        color: 0xff4500,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    bellyGlow.position.set(0, -0.05, 0.12);
+    mesh.add(bellyGlow);
+    const angle = i === 0 ? -0.65 : 0.72;
+    const pos = new THREE.Vector3(Math.sin(angle) * 13, -24.5 - i * 2.5, -15 - Math.cos(angle) * 7);
+    mesh.position.copy(pos);
+    scene.add(mesh);
+    anglers.push({
+      mesh,
+      bellyGlow,
+      pos,
+      vel: new THREE.Vector3(i === 0 ? 3.2 : -3.2, 0, 0),
+      angVel: new THREE.Vector3(),
+      phase: i * 2.4,
+      orbitAngle: angle,
+      alive: true,
+      ragdoll: false,
+      submerged: false,
+      floating: false,
+      floatPhase: Math.random() * Math.PI * 2,
+      floatRoll: 0,
+      hp: 260,
+      maxHp: 260,
+      swallowedBomb: null, // { packs, fuseLeft, fuseTotal, mod }
+    });
+  }
+}
+
+// Great White Shark (with HP, distance-based damage falloff, 25s enraged surround & ship ram!)
 const shark = {
   mesh: null,
+  bellyGlow: null,
   pos: new THREE.Vector3(16, -8, -16),
   vel: new THREE.Vector3(-4, 0, 0),
   angVel: new THREE.Vector3(),
   alive: true,
   ragdoll: false,
-  state: 'patrol', // patrol | taunt | lunge
+  hp: 100,
+  maxHp: 100,
+  state: 'patrol', // patrol | enraged | ram | taunt | lunge
   stateTimer: 16,
   orbitAngle: 0,
   orbitRadius: 15,
+  wakeTimer: 0,
+  swallowedBomb: null,
 };
 
 function createShark() {
   if (shark.mesh) scene.remove(shark.mesh);
-  const g=swimmer('shark',1,0x345167);
+  const g=swimmer('shark',0.78,0x345167);
+  const bellyGlow = new THREE.Mesh(
+    new THREE.SphereGeometry(0.95, 10, 8),
+    new THREE.MeshBasicMaterial({
+      color: 0xff3b00,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  bellyGlow.position.set(0, -0.1, 0.4);
+  g.add(bellyGlow);
+  shark.bellyGlow = bellyGlow;
   shark.tail=g.getObjectByName('tail');
   shark.mesh = g;
   shark.pos.set(15, -7, -14);
@@ -873,9 +1589,15 @@ function createShark() {
   shark.alive = true;
   shark.ragdoll = false;
   shark.floating = false;
+  const stageHp = currentStage.sharkMaxHp || DEV_CONFIG.sharkBaseHp;
+  shark.maxHp = Math.round((DEV_CONFIG.sharkBaseHp / 100) * stageHp);
+  shark.hp = shark.maxHp;
   shark.state = 'patrol';
   shark.stateTimer = 15;
   shark.orbitAngle = 0;
+  shark.orbitRadius = currentStage.sharkOrbitRadius || 15;
+  shark.wakeTimer = 0;
+  shark.swallowedBomb = null;
   shark.mesh.position.copy(shark.pos);
   scene.add(g);
 }
@@ -948,9 +1670,18 @@ const state = {
   eggsHit: [],
   packsLeft: DEV_CONFIG.startPacks,
   fusesLeft: DEV_CONFIG.startFuses,
+  baitBucketsLeft: 0,
+  modStock: {},
+  globalFear: 0,
   wbFuseIdx: 0,
   wbPacks: 1,
+  wbModIdx: 0,
   wbReturnState: null,
+  shipHp: 3,
+  shipMaxHp: 3,
+  anglersKilled: 0,
+  barrelsPopped: 0,
+  idolDestroyed: false,
   devOpen: false,
   trackingBomb: null,
   trackBlastPos: null,
@@ -958,6 +1689,7 @@ const state = {
   trackPitch: 0.38,
   trackDist: 6.5,
   heldBomb: null,
+  heldBucket: false,
   charging: false,
   chargeTime: 0,
   slowmoTimer: 0,
@@ -1030,12 +1762,18 @@ aimRing.add(aimInnerDot);
 aimGroup.add(aimRing);
 scene.add(aimGroup);
 
+function getThrowSpeed(packs, power, mod = 'none') {
+  const modDelta = mod === 'sinker' ? -0.11 : mod === 'float' ? 0.06 : 0;
+  const weightPenalty = THREE.MathUtils.clamp(1.0 - Math.min(packs, 10) * 0.044 + modDelta, 0.34, 1.08);
+  return (DEV_CONFIG.throwBaseSpeed + power * DEV_CONFIG.throwPowerSpeed) * weightPenalty;
+}
+
 function updateAimPreview() {
   if (
     state.phase !== 'playing' ||
     state.mode !== 'deck' ||
     !state.charging ||
-    !state.heldBomb ||
+    (!state.heldBomb && !state.heldBucket) ||
     state.trackingBomb ||
     state.trackBlastPos ||
     state.inWater
@@ -1044,10 +1782,12 @@ function updateAimPreview() {
     return;
   }
 
+  const isBucket = state.heldBucket && !state.heldBomb;
   const b = state.heldBomb;
   const power = Math.min(1, state.chargeTime / DEV_CONFIG.maxChargeTime);
-  const weightPenalty = 1.0 - Math.min(b.packs, 10) * 0.044;
-  const speed = (DEV_CONFIG.throwBaseSpeed + power * DEV_CONFIG.throwPowerSpeed) * weightPenalty;
+  const speed = isBucket
+    ? (DEV_CONFIG.throwBaseSpeed + power * DEV_CONFIG.throwPowerSpeed) * 0.96
+    : getThrowSpeed(b.packs, power, b.mod);
 
   const dir = new THREE.Vector3();
   camera.getWorldDirection(dir);
@@ -1055,8 +1795,8 @@ function updateAimPreview() {
   dir.normalize();
 
   const startPos = camera.position.clone().add(dir.clone().multiplyScalar(0.8));
-  const v0 = dir.multiplyScalar(speed);
-  const g = 18;
+  const v0 = dir.multiplyScalar(speed).addScaledVector(boatNav.vel, 0.65);
+  const g = isBucket ? 17 : 18;
 
   // Solve when parabola hits SEA_Y: startPos.y + v0.y * t - 0.5 * g * t^2 = SEA_Y
   const disc = v0.y * v0.y + 2 * g * Math.max(0, startPos.y - SEA_Y);
@@ -1064,12 +1804,16 @@ function updateAimPreview() {
 
   const hitX = startPos.x + v0.x * tHit;
   const hitZ = startPos.z + v0.z * tHit;
-  const blastR = b.packs === 0 ? 2.2 : DEV_CONFIG.blastBaseRadius + b.packs * DEV_CONFIG.blastRadiusPerPack;
-  const boatDist = Math.hypot(hitX, hitZ);
-  const isDanger = b.packs > 0 && boatDist < Math.max(3.6, blastR * 0.62);
+  const blastR = isBucket ? 0 : (b.packs === 0 ? 2.2 : DEV_CONFIG.blastBaseRadius + b.packs * DEV_CONFIG.blastRadiusPerPack);
+  const localHit = worldToBoatLocal(new THREE.Vector3(hitX, DECK_Y, hitZ));
+  const boatDist = Math.hypot(
+    Math.max(0, Math.abs(localHit.x) - BOAT_HALF_W * 0.6),
+    Math.max(0, Math.abs(localHit.z) - BOAT_HALF_L * 0.6)
+  );
+  const isDanger = !isBucket && b.packs > 0 && boatDist < Math.max(4.4, blastR * 0.72);
 
   aimGroup.visible = true;
-  const tint = isDanger ? 0xff2a1a : 0xffe600;
+  const tint = isBucket ? 0x8ef25c : (isDanger ? 0xff2a1a : 0xffe600);
   for (let i = 0; i < AIM_DOT_COUNT; i++) {
     // Only draw ~72% of the arc so players still eyeball the final splash!
     const t = ((i + 1) / (AIM_DOT_COUNT + 1)) * tHit * 0.72;
@@ -1084,10 +1828,10 @@ function updateAimPreview() {
     dot.material.opacity = (1 - (i / AIM_DOT_COUNT) * 0.55) * 0.92;
   }
 
-  // High-contrast landing ring on water (bright yellow = safe, vivid red = too close to boat!)
+  // High-contrast landing ring on water (green = lure bucket, bright yellow = safe bomb, vivid red = too close to boat!)
   const pulse = 1 + Math.sin(waveTime * (isDanger ? 14 : 6)) * 0.1;
   aimRing.position.set(hitX, SEA_Y + 0.24, hitZ);
-  aimRing.scale.setScalar(pulse * (0.95 + Math.min(b.packs, 10) * 0.09));
+  aimRing.scale.setScalar(pulse * (isBucket ? 1.25 : (0.95 + Math.min(b.packs, 10) * 0.09)));
   aimRing.material.color.setHex(tint);
   aimRing.material.opacity = isDanger ? 0.95 : 0.88;
   aimInnerDot.material.color.setHex(tint);
@@ -1171,6 +1915,10 @@ function resetGame() {
     if (b.mesh.parent) b.mesh.parent.remove(b.mesh);
   });
   activeBombs.length = 0;
+  activeBuckets.forEach((bk) => {
+    if (bk.mesh.parent) bk.mesh.parent.remove(bk.mesh);
+  });
+  activeBuckets.length = 0;
   bursts.forEach(b=>b.dispose());
   bursts.length=0;
   debris.forEach(d=>scene.remove(d.mesh));
@@ -1184,15 +1932,28 @@ function resetGame() {
   boatPhys.pitchVel = 0;
   boatPhys.roll = 0;
   boatPhys.rollVel = 0;
+  boatNav.pos.set(0, 0, 0);
+  boatNav.yaw = 0;
+  boatNav.speed = 0;
+  boatNav.angVel = 0;
+  boatNav.throttle = 0;
+  boatNav.steerVisual = 0;
+  boatNav.vel.set(0, 0, 0);
+  boatNav.wakeTimer = 0;
+  boatNav.boundaryToastCd = 0;
   if (playerRagdoll) {
     scene.remove(playerRagdoll.mesh);
     playerRagdoll = null;
   }
+  applyStageEnvironment();
   easterEggs.forEach((e) => scene.remove(e.mesh));
   createEasterEggs();
+  createStageSetpieces();
 
   buildBoat();
+  syncHelmUI();
   spawnAllFish();
+  createAnglers();
   createShark();
 
   state.phase = 'playing';
@@ -1204,13 +1965,22 @@ function resetGame() {
   state.mode = 'deck';
   state.score = 0;
   state.fishKilled = 0;
-  state.killsBySpecies = { sardine: 0, tuna: 0, sunfish: 0 };
+  state.killsBySpecies = { sardine: 0, puffer: 0, tuna: 0, sunfish: 0, oarfish: 0 };
   state.eggsHit = [];
-  state.packsLeft = DEV_CONFIG.startPacks;
-  state.fusesLeft = DEV_CONFIG.startFuses;
+  state.packsLeft = DEV_CONFIG.startPacks + getBonusPacks(progress);
+  state.fusesLeft = DEV_CONFIG.startFuses + getBonusFuses(progress);
+  state.baitBucketsLeft = getBaitBucketCount(progress, currentStage);
+  state.modStock = createStageModStock(progress);
+  state.globalFear = currentStage.fearEnabled ? (currentStage.baseGlobalFear || 0) : 0;
   state.wbFuseIdx = Math.min(1,DEV_CONFIG.fuseOptions.length-1);
   state.wbPacks = 1;
+  state.wbModIdx = 0;
   state.wbReturnState = null;
+  state.shipMaxHp = DEV_CONFIG.shipMaxHp;
+  state.shipHp = state.shipMaxHp;
+  state.anglersKilled = 0;
+  state.barrelsPopped = 0;
+  state.idolDestroyed = false;
   state.trackingBomb = null;
   state.trackBlastPos = null;
   trackBadgeEl.classList.add('hidden');
@@ -1218,6 +1988,7 @@ function resetGame() {
   lootPopupEl.classList.add('hidden');
   state.lootTimer = 0;
   state.heldBomb = null;
+  state.heldBucket = false;
   state.charging = false;
   state.chargeTime = 0;
   state.slowmoTimer = 0;
@@ -1231,6 +2002,7 @@ function resetGame() {
   state.emptyFuseKill = false;
   updateHandBombMesh();
   refreshWorkbenchSupplies();
+  refreshBaitBucketStand();
 
   player.pos.set(0, DECK_Y, 1.4);
   player.vel.set(0, 0, 0);
@@ -1248,6 +2020,7 @@ function resetGame() {
   drowningOverlay.classList.remove('active');
   slowmoOverlay.classList.remove('active');
   workbenchUI.classList.add('hidden');
+  helmHud.classList.add('hidden');
   document.getElementById('hud-stage').textContent = 'STAGE ' + (stages.indexOf(currentStage) + 1);
   document.getElementById('hud-quota').textContent = '$' + currentStage.starScores[0];
   updateHUD();
@@ -1263,13 +2036,17 @@ function buildReceiptHTML() {
       );
     }
   });
+  if (state.anglersKilled > 0) {
+    rows.push(`<div class="receipt-row shark"><span>裝甲吞彈巨鮟鱇 × ${state.anglersKilled}</span><b>+$${state.anglersKilled * ANGLER_BOUNTY}</b></div>`);
+  }
   if (!shark.alive) {
-    rows.push(`<div class="receipt-row shark"><span>大白鯊懸賞 × 1</span><b>+$${SHARK_BOUNTY}</b></div>`);
+    const bounty = currentStage.sharkBounty || SHARK_BOUNTY;
+    rows.push(`<div class="receipt-row shark"><span>大白鯊懸賞 × 1</span><b>+$${bounty}</b></div>`);
   }
   if (state.eggsHit.length > 0) {
     rows.push('<div class="receipt-divider"></div>');
     state.eggsHit.forEach((egg) => {
-      rows.push(`<div class="receipt-row egg"><span>海底彩蛋：${egg.name}</span><b>+$${egg.bonus}</b></div>`);
+      rows.push(`<div class="receipt-row egg"><span>${egg.name}</span><b>+$${egg.bonus}</b></div>`);
     });
   }
   if (rows.length === 0) {
@@ -1292,6 +2069,7 @@ function triggerEnding(title, desc, stamp = '結局', escaped = false) {
   periscopeOverlay.classList.remove('active');
   drowningOverlay.classList.remove('active');
   workbenchUI.classList.add('hidden');
+  helmHud.classList.add('hidden');
   if (document.pointerLockElement) document.exitPointerLock();
 
   const result = settleStage(currentStage, progress, state.score, escaped);
@@ -1329,8 +2107,10 @@ function getLookTarget() {
   if (state.mode !== 'deck' || !state.boatAlive) return null;
   raycaster.setFromCamera(centerNDC, camera);
 
+  const emptyHands = !state.heldBomb && !state.heldBucket;
+
   // 1. Check bombs on table or deck (highest priority for F pickup)
-  if (!state.heldBomb) {
+  if (emptyHands) {
     let bestBomb = null;
     let bestDist = 4.4;
     const lookDir = new THREE.Vector3();
@@ -1352,13 +2132,33 @@ function getLookTarget() {
       return {
         kind: 'bomb',
         bomb: bestBomb,
-        text: `按 F 拿起炸彈（${bestBomb.packs} 包 · ${Math.ceil(bestBomb.fuseLeft)}s）`,
+        text: `按 F 拿起炸彈（${bestBomb.packs} 包 · ${Math.ceil(bestBomb.fuseLeft)}s${getModLabel(bestBomb.mod)}）`,
       };
     }
   }
 
+  // 1.5 Separate Lure / Chum Bucket Crate right next to workbench
+  if (emptyHands && baitStandMesh) {
+    const bp = new THREE.Vector3();
+    baitStandMesh.getWorldPosition(bp);
+    bp.y += 0.72;
+    const dist = camera.position.distanceTo(bp);
+    if (dist < 3.8) {
+      const lookDir = new THREE.Vector3();
+      camera.getWorldDirection(lookDir);
+      if (bp.clone().sub(camera.position).normalize().dot(lookDir) > 0.85) {
+        return {
+          kind: 'baitStand',
+          text: state.baitBucketsLeft > 0
+            ? `按 F 拿起臭魚誘餌桶（剩 ${state.baitBucketsLeft} 桶 · 先丟海裡聚魚）`
+            : '誘餌桶已空（可至港口商店購買更多）',
+        };
+      }
+    }
+  }
+
   // 2. Workbench (empty hands)
-  if (!state.heldBomb && workbenchMesh) {
+  if (emptyHands && workbenchMesh) {
     const wp = new THREE.Vector3();
     workbenchMesh.getWorldPosition(wp);
     wp.y += 1.0;
@@ -1373,7 +2173,7 @@ function getLookTarget() {
   }
 
   // 3. Inverted Periscope (empty hands)
-  if (!state.heldBomb && periscopeMesh) {
+  if (emptyHands && periscopeMesh) {
     const pp = new THREE.Vector3();
     periscopeMesh.getWorldPosition(pp);
     pp.y += 1.5;
@@ -1387,17 +2187,47 @@ function getLookTarget() {
     }
   }
 
-  // 4. Steering Wheel (empty hands)
-  if (!state.heldBomb && wheelMesh) {
-    const sp = new THREE.Vector3();
-    wheelMesh.getWorldPosition(sp);
-    sp.y += 1.1;
-    const dist = camera.position.distanceTo(sp);
-    if (dist < 3.8) {
+  // 4. Bow Helm (Steering Wheel + Throttle Lever)
+  if (emptyHands && (wheelMesh || throttleLeverMesh)) {
+    const lookDir = new THREE.Vector3();
+    camera.getWorldDirection(lookDir);
+    let helmHit = false;
+    if (wheelMesh) {
+      const sp = new THREE.Vector3();
+      wheelMesh.getWorldPosition(sp);
+      sp.y += 1.05;
+      if (camera.position.distanceTo(sp) < 4.0 && sp.sub(camera.position).normalize().dot(lookDir) > 0.84) {
+        helmHit = true;
+      }
+    }
+    if (!helmHit && throttleLeverMesh) {
+      const lp = new THREE.Vector3();
+      throttleLeverMesh.getWorldPosition(lp);
+      lp.y += 1.05;
+      if (camera.position.distanceTo(lp) < 4.0 && lp.sub(camera.position).normalize().dot(lookDir) > 0.84) {
+        helmHit = true;
+      }
+    }
+    if (helmHit) {
+      const gearLabel = THROTTLE_GEARS[String(boatNav.throttle)]?.label || '0 停船';
+      return {
+        kind: 'helm',
+        text: `按 F 掌舵開船（目前 ${gearLabel} · W/S 推拉油門桿 · A/D 轉舵）`,
+      };
+    }
+  }
+
+  // 5. Giant Beer Bottle at Stern (Go home & end stage!)
+  if (emptyHands && beerBottleMesh) {
+    const bp = new THREE.Vector3();
+    beerBottleMesh.getWorldPosition(bp);
+    bp.y += 1.15;
+    const dist = camera.position.distanceTo(bp);
+    if (dist < 4.2) {
       const lookDir = new THREE.Vector3();
       camera.getWorldDirection(lookDir);
-      if (sp.clone().sub(camera.position).normalize().dot(lookDir) > 0.86) {
-        return { kind: 'wheel', text: '按 F 轉動船舵（撤離結算）' };
+      if (bp.clone().sub(camera.position).normalize().dot(lookDir) > 0.85) {
+        return { kind: 'beer', text: '按 F 抄起大啤酒瓶 🍺（收工回家喝一杯結算！）' };
       }
     }
   }
@@ -1405,18 +2235,20 @@ function getLookTarget() {
   return null;
 }
 
-function placeBombOnTable(packs, fuseLen) {
+function placeBombOnTable(packs, fuseLen, mod = 'none') {
   const existingOnTable = activeBombs.filter((b) => b.state === 'table').length;
   // Neat shelf row along the right edge of the workbench tabletop (never overlaps raw supplies!)
   const slotZ = -1.62 + (existingOnTable % 5) * 0.44;
-  const localPos = new THREE.Vector3(-1.22, DECK_Y + 0.99, slotZ);
-  const mesh = createBombMesh(packs, fuseLen, false);
+  const rowX = -1.22 + Math.floor(existingOnTable / 5) * 0.24;
+  const localPos = new THREE.Vector3(rowX, DECK_Y + 0.99 + (mod === 'sinker' ? 0.13 : 0), slotZ);
+  const mesh = createBombMesh(packs, fuseLen, false, mod);
   mesh.position.copy(localPos);
   boatGroup.add(mesh);
 
   activeBombs.push({
     mesh,
     packs,
+    mod,
     fuseTotal: fuseLen,
     fuseLeft: fuseLen,
     lit: false,
@@ -1435,27 +2267,79 @@ function clearMovementKeys() {
   keys['KeyD'] = false;
 }
 
+function syncHelmUI() {
+  const gStr = String(boatNav.throttle);
+  for (const btn of helmGearBtns) {
+    btn.classList.toggle('active', btn.dataset.gear === gStr);
+  }
+  if (helmSpeedEl) {
+    helmSpeedEl.textContent = `${boatNav.speed.toFixed(1)} m/s`;
+  }
+}
+
+function setBoatThrottle(gear, announce = true) {
+  const clamped = THREE.MathUtils.clamp(Math.round(gear), -1, 3);
+  if (clamped === boatNav.throttle && !announce) return;
+  boatNav.throttle = clamped;
+  syncHelmUI();
+  sound.playClick(clamped < 0 ? 320 : 420 + clamped * 85);
+  if (announce) {
+    const label = THROTTLE_GEARS[String(clamped)]?.label || '0 停船';
+    if (clamped === 0) showToast('⚓ 速度桿歸零（船靠慣性慢慢滑停中…）', 2.0);
+    else if (clamped < 0) showToast(`⚓ 速度桿拉至 ${label}！船正在倒退！`, 2.2);
+    else showToast(`⚓ 速度桿推至 ${label}！`, 1.8);
+  }
+}
+
+function enterHelm() {
+  clearMovementKeys();
+  state.mode = 'helm';
+  player.pos.set(-0.08, DECK_Y, -2.55);
+  player.yaw = boatNav.yaw;
+  player.pitch = -0.14;
+  helmHud.classList.remove('hidden');
+  syncHelmUI();
+  sound.playClick(520);
+  const label = THROTTLE_GEARS[String(boatNav.throttle)]?.label || '0 停船';
+  showToast(`⚓ 已握緊船頭舵盤（目前 ${label}）· W/S 推拉速度桿 · A/D 轉舵`, 2.8);
+}
+
+function exitHelm(lockPointer = true) {
+  if (state.mode !== 'helm') return;
+  clearMovementKeys();
+  state.mode = 'deck';
+  helmHud.classList.add('hidden');
+  sound.playClick(380);
+  if (boatNav.throttle !== 0) {
+    const label = THROTTLE_GEARS[String(boatNav.throttle)]?.label;
+    showToast(`⚠️ 油門還卡在 ${label}！你離開舵盤船會繼續開！`, 3.2);
+  }
+  if (lockPointer && !state.devOpen && state.phase === 'playing') {
+    safeLockPointer();
+  }
+}
+
 function exitWorkbench(lockPointer = true) {
   state.mode = 'deck';
   workbenchUI.classList.add('hidden');
   clearMovementKeys();
   if (state.wbReturnState) {
     player.pos.copy(state.wbReturnState.pos);
-    player.yaw = state.wbReturnState.yaw;
+    player.yaw = boatNav.yaw + state.wbReturnState.localYaw;
     player.pitch = state.wbReturnState.pitch;
     player.vel.set(0, 0, 0);
-    const boatOffsetY = !state.inWater && state.boatAlive && player.onGround ? boatGroup.position.y : 0;
-    camera.position.set(player.pos.x, player.pos.y + boatOffsetY + EYE_HEIGHT, player.pos.z);
+    const eye = getPlayerEyeWorldPos();
+    camera.position.copy(eye);
     camera.rotation.set(0,0,0,'YXZ');
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
     state.wbReturnState = null;
-  state.trackingBomb = null;
-  state.trackBlastPos = null;
-  trackBadgeEl.classList.add('hidden');
-  returnNoticeEl.classList.add('hidden');
-  lootPopupEl.classList.add('hidden');
-  state.lootTimer = 0;
+    state.trackingBomb = null;
+    state.trackBlastPos = null;
+    trackBadgeEl.classList.add('hidden');
+    returnNoticeEl.classList.add('hidden');
+    lootPopupEl.classList.add('hidden');
+    state.lootTimer = 0;
   }
   refreshWorkbenchSupplies();
   if (lockPointer && !state.devOpen && state.phase === 'playing') {
@@ -1466,7 +2350,7 @@ function exitWorkbench(lockPointer = true) {
 function enterWorkbench() {
   state.wbReturnState = {
     pos: player.pos.clone(),
-    yaw: player.yaw,
+    localYaw: player.yaw - boatNav.yaw,
     pitch: player.pitch,
   };
   clearMovementKeys();
@@ -1486,12 +2370,25 @@ function craftFromWorkbench() {
   }
   const fuseLen = DEV_CONFIG.fuseOptions[state.wbFuseIdx];
   const packs = Math.min(state.wbPacks, state.packsLeft);
+  const modItem = getSelectedWbMod();
+  if (modItem.id !== 'none') {
+    const remain = state.modStock[modItem.id] || 0;
+    if (remain <= 0) {
+      showToast(`${modItem.shortName} 庫存已經用光了！`);
+      state.wbModIdx = 0;
+      refreshWorkbenchSupplies();
+      return;
+    }
+    state.modStock[modItem.id] = remain - 1;
+    if (state.modStock[modItem.id] <= 0) state.wbModIdx = 0;
+  }
   state.fusesLeft -= 1;
   state.packsLeft -= packs;
   state.wbPacks = Math.min(state.wbPacks, state.packsLeft);
-  placeBombOnTable(packs, fuseLen);
+  placeBombOnTable(packs, fuseLen, modItem.id);
   sound.playPickup();
-  showToast(`已做好：${packs} 包 · ${fuseLen} 秒引信（擺上桌了！）`);
+  const stockNote = modItem.id !== 'none' ? `（${modItem.shortName} 剩 ${state.modStock[modItem.id]}）` : '';
+  showToast(`已做好：${packs} 包 · ${fuseLen} 秒引信${getModLabel(modItem.id)}${stockNote}`);
   exitWorkbench(true);
 }
 
@@ -1505,6 +2402,11 @@ function handleInteract() {
     return;
   }
 
+  if (state.mode === 'helm') {
+    exitHelm(true);
+    return;
+  }
+
   if (state.mode === 'workbench') {
     craftFromWorkbench();
     return;
@@ -1513,16 +2415,29 @@ function handleInteract() {
   const target = getLookTarget();
   if (!target) {
     if (state.heldBomb) showToast('雙手拿著炸彈呢！按 G 放下才能互動');
+    else if (state.heldBucket) showToast('手上提著誘餌桶呢！長按左鍵丟進海裡，或按 G 放回箱子');
     return;
   }
 
-  if (target.kind === 'bomb') {
+  if (target.kind === 'baitStand') {
+    if (state.baitBucketsLeft <= 0) {
+      showToast('誘餌桶用光了！回港口商店可買更多桶（100% 可退費）');
+      return;
+    }
+    state.baitBucketsLeft -= 1;
+    state.heldBucket = true;
+    refreshBaitBucketStand();
+    updateHandBombMesh();
+    sound.playPickup();
+    showToast('🪣 已拿起臭魚誘餌桶！長按左鍵蓄力丟入海裡聚魚！', 2.4);
+  } else if (target.kind === 'bomb') {
     const b = target.bomb;
     if (b.mesh.parent) b.mesh.parent.remove(b.mesh);
     const idx = activeBombs.indexOf(b);
     if (idx !== -1) activeBombs.splice(idx, 1);
     state.heldBomb = {
       packs: b.packs,
+      mod: b.mod || 'none',
       fuseTotal: b.fuseTotal,
       fuseLeft: b.fuseLeft,
       lit: b.lit,
@@ -1540,31 +2455,49 @@ function handleInteract() {
     state.mode = 'periscope';
     periscopeOverlay.classList.add('active');
     sound.playClick(600);
-  } else if (target.kind === 'wheel') {
+  } else if (target.kind === 'helm') {
+    enterHelm();
+  } else if (target.kind === 'beer') {
     sound.playClick(300);
-    if (!shark.alive) {
-      triggerEnding('《炸魚之王》', '你一發解決大白鯊，滿載漁獲帥氣開船回家！', '完美凱旋', true);
+    if (state.idolDestroyed) {
+      triggerEnding('《古神爆破師》', '你開了一瓶冰啤酒敬深淵古神，滿載傳奇戰利品收工回家！', '深淵傳奇', true);
+    } else if (!shark.alive) {
+      triggerEnding('《炸魚之王》', '炸翻大白鯊後抄起船尾大啤酒瓶，爽快收工回家喝一杯！', '完美凱旋', true);
     } else if (state.emptyFuseKill) {
-      triggerEnding('《空引信奇蹟》', '用沒綁炸藥的空引信炸死魚，簡直傳奇。', '神秘成就', true);
+      triggerEnding('《空引信奇蹟》', '用沒綁炸藥的空引信炸死魚，喝完這瓶啤酒直接成傳奇。', '神秘成就', true);
     } else {
-      triggerEnding('《落跑船長》', '你見好就收（或被鯊魚嚇跑），猛打船舵直接結算！', '主動撤離', true);
+      triggerEnding('《下班喝一杯》', '你抄起船尾的大啤酒瓶，不管船有沒有停穩直接收工回家結算！', '主動撤離', true);
     }
   }
 }
 
 function dropHeldBomb() {
-  if (!state.heldBomb || state.mode !== 'deck') return;
+  if (state.mode !== 'deck') return;
+  if (state.heldBucket) {
+    state.heldBucket = false;
+    state.baitBucketsLeft += 1;
+    state.charging = false;
+    state.chargeTime = 0;
+    refreshBaitBucketStand();
+    updateHandBombMesh();
+    sound.playPickup();
+    showToast('已把誘餌桶放回箱子', 1.6);
+    return;
+  }
+  if (!state.heldBomb) return;
   const b = state.heldBomb;
-  // Safely drop on the deck at the player's feet (never accidentally off the boat!)
-  const dropX = THREE.MathUtils.clamp(player.pos.x + Math.sin(-player.yaw) * 0.55, -BOAT_HALF_W + 0.4, BOAT_HALF_W - 0.4);
-  const dropZ = THREE.MathUtils.clamp(player.pos.z - Math.cos(player.yaw) * 0.55, -BOAT_HALF_L + 0.4, BOAT_HALF_L - 0.4);
-  const mesh = createBombMesh(b.packs, b.fuseTotal, b.lit);
-  mesh.position.set(dropX, DECK_Y + 0.04, dropZ);
+  // Safely drop on the deck at the player's feet in boat-local coordinates!
+  const localYaw = player.yaw - boatNav.yaw;
+  const dropX = THREE.MathUtils.clamp(player.pos.x + Math.sin(-localYaw) * 0.55, -BOAT_HALF_W + 0.4, BOAT_HALF_W - 0.4);
+  const dropZ = THREE.MathUtils.clamp(player.pos.z - Math.cos(localYaw) * 0.55, -BOAT_HALF_L + 0.4, BOAT_HALF_L - 0.4);
+  const mesh = createBombMesh(b.packs, b.fuseTotal, b.lit, b.mod || 'none');
+  mesh.position.set(dropX, DECK_Y + 0.04 + (b.mod === 'sinker' ? 0.13 : 0), dropZ);
   boatGroup.add(mesh);
 
   activeBombs.push({
     mesh,
     packs: b.packs,
+    mod: b.mod || 'none',
     fuseTotal: b.fuseTotal,
     fuseLeft: b.fuseLeft,
     lit: b.lit,
@@ -1595,9 +2528,7 @@ function throwHeldBomb() {
   if (!state.heldBomb) return;
   const b = state.heldBomb;
   const power = Math.min(1, state.chargeTime / DEV_CONFIG.maxChargeTime);
-  // Weight reduces max throw distance; 10 packs + full charge barely clears danger radius
-  const weightPenalty = 1.0 - Math.min(b.packs, 10) * 0.044;
-  const speed = (DEV_CONFIG.throwBaseSpeed + power * DEV_CONFIG.throwPowerSpeed) * weightPenalty;
+  const speed = getThrowSpeed(b.packs, power, b.mod);
 
   const dir = new THREE.Vector3();
   camera.getWorldDirection(dir);
@@ -1605,21 +2536,23 @@ function throwHeldBomb() {
   dir.normalize();
 
   const startPos = camera.position.clone().add(dir.clone().multiplyScalar(0.8));
-  const mesh = createBombMesh(b.packs, b.fuseTotal, b.lit);
+  const mesh = createBombMesh(b.packs, b.fuseTotal, b.lit, b.mod || 'none');
   mesh.position.copy(startPos);
   scene.add(mesh);
 
   const thrownBomb = {
     mesh,
     packs: b.packs,
+    mod: b.mod || 'none',
     fuseTotal: b.fuseTotal,
     fuseLeft: b.fuseLeft,
     lit: b.lit,
     pos: startPos,
-    vel: dir.multiplyScalar(speed),
+    vel: dir.multiplyScalar(speed).addScaledVector(boatNav.vel, 0.65),
     angVel: new THREE.Vector3(Math.random() * 6, Math.random() * 6, Math.random() * 6),
     state: 'air',
     lastTick: b.lastTick,
+    sonicTimer: 0,
   };
   activeBombs.push(thrownBomb);
 
@@ -1639,57 +2572,211 @@ function throwHeldBomb() {
   updateHandBombMesh();
 }
 
-// ============================================================
-// Explosions, Slow-Motion, Boat Shatter & Ragdolls
-// ============================================================
-function shatterBoat(epicenter) {
-  if (!state.boatAlive) return;
-  state.boatAlive = false;
-  boatGroup.visible = false;
-  sound.playBoatShatter();
+function throwHeldBucket() {
+  if (!state.heldBucket) return;
+  const power = Math.min(1, state.chargeTime / DEV_CONFIG.maxChargeTime);
+  const speed = (DEV_CONFIG.throwBaseSpeed + power * DEV_CONFIG.throwPowerSpeed) * 0.96;
 
-  // Spawn tons of flying wooden planks & ship parts
+  const dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  dir.y = Math.max(dir.y, 0.22);
+  dir.normalize();
+
+  const startPos = camera.position.clone().add(dir.clone().multiplyScalar(0.8));
+  const mesh = createBaitBucketMesh(1.1);
+  mesh.position.copy(startPos);
+  scene.add(mesh);
+
+  activeBuckets.push({
+    mesh,
+    pos: startPos,
+    vel: dir.multiplyScalar(speed).addScaledVector(boatNav.vel, 0.65),
+    angVel: new THREE.Vector3(4 + Math.random() * 4, 3 + Math.random() * 4, 4 + Math.random() * 4),
+    state: 'air',
+    life: 22.0,
+    maxLife: 22.0,
+    ringTimer: 0,
+  });
+
+  sound.playThrow(power);
+  state.heldBucket = false;
+  state.charging = false;
+  state.chargeTime = 0;
+  updateHandBombMesh();
+  showToast('🪣 臭魚誘餌桶飛出去啦！快轉身去拿炸彈趁魚群搶食炸翻牠們！', 3.0);
+}
+
+function updateBaitBuckets(dt) {
+  for (let i = activeBuckets.length - 1; i >= 0; i--) {
+    const bk = activeBuckets[i];
+    if (bk.state === 'air') {
+      bk.vel.y -= 17 * dt;
+      bk.pos.addScaledVector(bk.vel, dt);
+      bk.mesh.rotation.x += bk.angVel.x * dt;
+      bk.mesh.rotation.y += bk.angVel.y * dt;
+      bk.mesh.rotation.z += bk.angVel.z * dt;
+      if (bk.pos.y <= SEA_Y) {
+        bk.state = 'water';
+        bk.pos.y = SEA_Y - 0.25;
+        bk.vel.multiplyScalar(0.18);
+        sound.playSplash(0.45, bk.pos);
+        spawnSplashBubbles(bk.pos, 14, 1.35, chumBubbleMat);
+        spawnWaterRipple(bk.pos.x, bk.pos.z, 0.45, 5.8, 1.4, 0.72);
+        const entryRing = new THREE.Mesh(
+          new THREE.RingGeometry(0.45, 1.0, 22),
+          new THREE.MeshBasicMaterial({
+            color: 0x9eff52,
+            transparent: true,
+            opacity: 0.85,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        entryRing.rotation.x = -Math.PI / 2;
+        entryRing.position.set(bk.pos.x, SEA_Y + 0.14, bk.pos.z);
+        scene.add(entryRing);
+        shockRings.push({ mesh: entryRing, life: 1.4, maxLife: 1.4, expand: 5.5 });
+      }
+    } else if (bk.state === 'water') {
+      bk.life -= dt;
+      const drag = Math.pow(0.9, 60 * dt);
+      bk.vel.x *= drag;
+      bk.vel.z *= drag;
+      // Bob upside-down / tilted in shallow surface water pouring green chum clouds!
+      const targetY = bk.life > 1.8 ? (SEA_Y - 0.55 + Math.sin(waveTime * 2.6 + i) * 0.14) : (bk.pos.y - 2.6 * dt);
+      bk.pos.x += bk.vel.x * dt;
+      bk.pos.z += bk.vel.z * dt;
+      bk.pos.y = THREE.MathUtils.lerp(bk.pos.y, targetY, Math.min(1, 4.5 * dt));
+      bk.mesh.rotation.x = THREE.MathUtils.lerp(bk.mesh.rotation.x, 1.15, Math.min(1, 3.0 * dt));
+      bk.mesh.rotation.z = THREE.MathUtils.lerp(bk.mesh.rotation.z, Math.sin(waveTime * 2.1 + i) * 0.25, Math.min(1, 3.0 * dt));
+
+      if (bk.life > 1.8) {
+        if (Math.random() < 16 * dt) {
+          spawnSplashBubbles(
+            new THREE.Vector3(bk.pos.x + (Math.random() - 0.5) * 1.4, bk.pos.y - Math.random() * 1.6, bk.pos.z + (Math.random() - 0.5) * 1.4),
+            2,
+            1.25,
+            chumBubbleMat
+          );
+        }
+        bk.ringTimer -= dt;
+        if (bk.ringTimer <= 0) {
+          bk.ringTimer = 1.6;
+          const aura = new THREE.Mesh(
+            new THREE.RingGeometry(0.5, 0.95, 20),
+            new THREE.MeshBasicMaterial({
+              color: 0x8ef248,
+              transparent: true,
+              opacity: 0.55,
+              side: THREE.DoubleSide,
+              depthWrite: false,
+            })
+          );
+          aura.rotation.x = -Math.PI / 2;
+          aura.position.set(bk.pos.x, SEA_Y + 0.12, bk.pos.z);
+          scene.add(aura);
+          shockRings.push({ mesh: aura, life: 1.5, maxLife: 1.5, expand: 4.5 });
+        }
+      }
+
+      if (bk.life <= 0) {
+        if (bk.mesh.parent) bk.mesh.parent.remove(bk.mesh);
+        activeBuckets.splice(i, 1);
+        continue;
+      }
+    }
+    bk.mesh.position.copy(bk.pos);
+  }
+}
+
+// ============================================================
+// Explosions, Ship HP, Shark Distance Damage, Slow-Mo & Ragdolls
+// ============================================================
+function spawnHullSplinters(epicenter, count = 12) {
   const parts = [
-    { geo: new THREE.BoxGeometry(1.6, 0.16, 0.45), mat: woodMat },
-    { geo: new THREE.BoxGeometry(0.9, 0.14, 0.35), mat: darkWoodMat },
-    { geo: new THREE.BoxGeometry(0.18, 0.9, 0.18), mat: railMat },
-    { geo: new THREE.TorusGeometry(0.42, 0.05, 6, 14), mat: woodMat },
+    { geo: new THREE.BoxGeometry(1.1, 0.12, 0.32), mat: woodMat },
+    { geo: new THREE.BoxGeometry(0.75, 0.12, 0.28), mat: darkWoodMat },
+    { geo: new THREE.BoxGeometry(0.15, 0.7, 0.15), mat: railMat },
   ];
-  for (let i = 0; i < 42; i++) {
+  for (let i = 0; i < count; i++) {
     const p = parts[i % parts.length];
     const m = new THREE.Mesh(p.geo, p.mat);
-    m.position.set(
+    const localP = new THREE.Vector3(
       (Math.random() - 0.5) * BOAT_HALF_W * 1.8,
-      DECK_Y + Math.random() * 0.8,
+      DECK_Y + Math.random() * 0.7,
       (Math.random() - 0.5) * BOAT_HALF_L * 1.8
     );
+    boatLocalToWorld(localP, m.position);
     const out = m.position.clone().sub(epicenter).normalize();
     scene.add(m);
     debris.push({
       mesh: m,
-      vel: new THREE.Vector3(out.x * (8 + Math.random() * 14), 12 + Math.random() * 20, out.z * (8 + Math.random() * 14)),
+      vel: new THREE.Vector3(out.x * (6 + Math.random() * 11), 8 + Math.random() * 14, out.z * (6 + Math.random() * 11)),
       angVel: new THREE.Vector3((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14),
-      life: 16,
+      life: 12,
       buoyant: true,
     });
   }
+}
+
+function shatterBoat(epicenter, reason = 'blast') {
+  if (!state.boatAlive) return;
+  const pWorld = getPlayerWorldPos();
+  state.boatAlive = false;
+  state.shipHp = 0;
+  boatGroup.visible = false;
+  helmHud.classList.add('hidden');
+  if (state.mode === 'helm') state.mode = 'deck';
+  sound.playBoatShatter();
+  spawnHullSplinters(epicenter, 42);
 
   // Launch goofy player ragdoll into the stratosphere
   spawnPlayerRagdoll(
-    player.pos.clone().add(new THREE.Vector3(0, 0.8, 0)),
+    pWorld.add(new THREE.Vector3(0, 0.8, 0)),
     new THREE.Vector3((Math.random() - 0.5) * 10, 22, (Math.random() - 0.5) * 10)
   );
-  triggerEnding('《船底開天窗》', '炸藥威力太大或離船太近，整艘小艇炸成滿天木屑！', '慘烈爆笑');
+  if (reason === 'shark') {
+    triggerEnding('《鯊魚拆船王》', '大白鯊暴怒環繞後猛烈衝撞船身，整艘小艇被撞碎沉入大海！', '慘遭拆船');
+  } else {
+    triggerEnding('《船底開天窗》', '炸藥威力太大或離船太近，船體耐久歸零炸成滿天木屑！', '慘烈爆笑');
+  }
 }
 
-function triggerExplosion(pos, packs, heldInHand = false) {
-  const isEmpty = packs === 0;
-  sound.playExplosion(packs,pos);
-  flashScreen(isEmpty ? 0.25 : Math.min(0.95, 0.45 + packs * 0.06));
-  state.shakeAmt = isEmpty ? 0.15 : Math.min(1.8, 0.35 + packs * 0.15);
+function damageBoat(amount, epicenter, reason = 'blast') {
+  if (!state.boatAlive || state.endingTriggered || amount <= 0) return;
+  state.shipHp = Math.max(0, state.shipHp - amount);
+  const localEpi = worldToBoatLocal(epicenter);
+  const toBoat = new THREE.Vector3(-localEpi.x, 0, -localEpi.z);
+  if (toBoat.lengthSq() < 0.01) toBoat.set(1, 0, 0);
+  toBoat.normalize();
+  boatPhys.heaveVel += 3.8 + amount * 1.4;
+  boatPhys.pitchVel += -toBoat.z * (1.2 + amount * 0.45);
+  boatPhys.rollVel += toBoat.x * (1.4 + amount * 0.55);
+  state.shakeAmt = Math.max(state.shakeAmt, 0.75 + amount * 0.35);
+  flashScreen(0.45);
+  sound.playHullCreak(1.3);
 
-  // Forced slow-motion + micro hit-stop + FOV punch for EVERY explosion!
-  if (!isEmpty) {
+  if (state.shipHp <= 0) {
+    shatterBoat(epicenter, reason);
+  } else {
+    spawnHullSplinters(epicenter, 10 + amount * 4);
+    if (reason === 'shark') {
+      showToast(`🦈💥 大白鯊猛撞船身！船體耐久 -${amount}（剩餘 ${state.shipHp}/${state.shipMaxHp}）！`, 3.6);
+    } else {
+      showToast(`💥 爆炸波及船身！船體耐久 -${amount}（剩餘 ${state.shipHp}/${state.shipMaxHp}）！`, 3.2);
+    }
+  }
+}
+
+function triggerExplosion(pos, packs, heldInHand = false, opts = {}) {
+  const isEmpty = packs === 0;
+  const isSub = Boolean(opts.isSubmunition);
+  sound.playExplosion(packs,pos);
+  flashScreen(isEmpty ? 0.25 : isSub ? 0.35 : Math.min(0.95, 0.45 + packs * 0.06));
+  state.shakeAmt = Math.max(state.shakeAmt, isEmpty ? 0.15 : isSub ? 0.45 : Math.min(1.8, 0.35 + packs * 0.15));
+
+  // Forced slow-motion + micro hit-stop + FOV punch for primary explosions!
+  if (!isEmpty && !isSub) {
     state.hitStopTimer = 0.065;
     state.slowmoTimer = DEV_CONFIG.slowmoDuration;
     state.fovPunch = Math.min(20, 7 + packs * 1.4);
@@ -1701,10 +2788,43 @@ function triggerExplosion(pos, packs, heldInHand = false) {
   // Blast radius
   const radius = isEmpty ? 2.2 : DEV_CONFIG.blastBaseRadius + packs * DEV_CONFIG.blastRadiusPerPack;
 
+  // Stage 2+ Global Fear surge on explosion!
+  if (!isEmpty && currentStage.fearEnabled && DEV_CONFIG.globalFearMult > 0) {
+    const fearAdd = (isSub ? 0.08 : 0.24 + packs * 0.03) * DEV_CONFIG.globalFearMult;
+    state.globalFear = Math.min(1.0, state.globalFear + fearAdd);
+  }
+
+  // Firecrackers attachment: spawn 4 outward mini sub-bombs in rapid sequence!
+  if (!isEmpty && !isSub && opts.mod === 'firecrackers') {
+    const subPacks = Math.max(1, Math.round(packs * 0.45));
+    for (let k = 0; k < 4; k++) {
+      const ang = (k / 4) * Math.PI * 2 + Math.random() * 0.5;
+      const subPos = pos.clone().add(new THREE.Vector3(Math.cos(ang) * 0.6, 0.3, Math.sin(ang) * 0.6));
+      const subMesh = createBombMesh(1, 1, true, 'none');
+      subMesh.scale.setScalar(0.68);
+      subMesh.position.copy(subPos);
+      scene.add(subMesh);
+      const outSpeed = 7.5 + Math.random() * 4.5;
+      activeBombs.push({
+        mesh: subMesh,
+        packs: subPacks,
+        mod: 'none',
+        isSubmunition: true,
+        fuseTotal: 0.9,
+        fuseLeft: 0.24 + k * 0.16 + Math.random() * 0.06,
+        lit: true,
+        pos: subPos,
+        vel: new THREE.Vector3(Math.cos(ang) * outSpeed, (pos.y < SEA_Y - 1 ? 3.5 : 6.5) + Math.random() * 3, Math.sin(ang) * outSpeed),
+        angVel: new THREE.Vector3(10, 12, 9),
+        state: pos.y < SEA_Y ? 'water' : 'air',
+        lastTick: 1,
+      });
+    }
+  }
 
   // Inject real traveling radial wave + crater into the sea surface mesh!
   if (!isEmpty) {
-    const waveStrength = Math.min(6.5, 1.4 + packs * 0.52);
+    const waveStrength = Math.min(6.5, (1.4 + packs * 0.52) * (isSub ? 0.65 : 1));
     waterImpulses.push({
       x: pos.x,
       z: pos.z,
@@ -1732,7 +2852,7 @@ function triggerExplosion(pos, packs, heldInHand = false) {
 
   bursts.push(burst(scene,pos,packs));
   if(!isEmpty){
-    bursts.push(plume(scene,pos,packs,landing=>{
+    bursts.push(plume(scene,pos,isSub ? Math.max(1, Math.floor(packs * 0.6)) : packs,landing=>{
       spawnWaterRipple(landing.x,landing.z,.48,5.2,1.45,.76);
       sound.playSplash(.68,landing);
     }));
@@ -1748,12 +2868,12 @@ function triggerExplosion(pos, packs, heldInHand = false) {
     }
   }
   // Collect unboxing loot summary for THIS explosion
-  const lootBySpecies = { sardine: 0, tuna: 0, sunfish: 0 };
+  const lootBySpecies = { sardine: 0, puffer: 0, tuna: 0, sunfish: 0, oarfish: 0 };
   const lootEggs = [];
   let lootShark = false;
   let lootTotal = 0;
 
-  // Launch fish into slapstick ragdoll!
+  // Launch fish into slapstick ragdoll! (and puff up surviving puffers nearby!)
   for (const f of fishes) {
     if (!f.alive) continue;
     if (touches(f.mesh,pos,radius,f.species)) {
@@ -1782,6 +2902,119 @@ function triggerExplosion(pos, packs, heldInHand = false) {
           showToast('😲 空引信奇蹟！居然砸暈一條魚！');
         }
       }
+    } else if (f.species === 'puffer' && f.pos.distanceTo(pos) <= radius * 2.1) {
+      f.spookTimer = Math.max(f.spookTimer || 0, 4.2);
+    }
+  }
+
+  // Stage 2: Armored Bomb-Swallowing Giant Anglerfish hit check!
+  for (const a of anglers) {
+    if (!a.alive) continue;
+    const isInternal = opts.internalAngler === a;
+    const dist = a.pos.distanceTo(pos);
+    const maxReach = radius * 1.35 + 1.8;
+    if (isInternal || (!isEmpty && (touches(a.mesh, pos, radius, 'angler') || dist <= maxReach))) {
+      let dmg = 0;
+      if (isInternal) {
+        dmg = 9999;
+      } else {
+        const eff = Math.max(0, dist - 2.0);
+        const falloff = Math.pow(Math.max(0, 1 - eff / maxReach), 1.3);
+        // Thick iron armor blocks ~78% of external blast damage!
+        dmg = Math.max(8, Math.round((22 + packs * 12) * falloff));
+      }
+      a.hp = Math.max(0, a.hp - dmg);
+      if (a.hp <= 0) {
+        a.alive = false;
+        a.ragdoll = true;
+        a.swallowedBomb = null;
+        if (a.bellyGlow) a.bellyGlow.material.opacity = 0;
+        a.bend = { y: 0.52, x: 0.36, speed: 7.5, dir: Math.random() < 0.5 ? 1 : -1 };
+        a.vel.set((Math.random() - 0.5) * 12, 34 + packs * 1.5, (Math.random() - 0.5) * 12);
+        a.angVel.set(9, 7, 10);
+        state.anglersKilled += 1;
+        state.score += ANGLER_BOUNTY;
+        lootEggs.push(isInternal ? '巨鮟鱇吞彈內爆' : '裝甲巨鮟鱇');
+        lootTotal += ANGLER_BOUNTY;
+        showToast(
+          isInternal
+            ? `💥🐟 巨鮟鱇吞彈從肚子裡炸翻天！+$${ANGLER_BOUNTY}！`
+            : `💥 硬生生炸穿裝甲巨鮟鱇！+$${ANGLER_BOUNTY}！`,
+          4.0
+        );
+      } else {
+        if (sound.ctx) sound.note(sound.ctx.currentTime, 660, 180, 0.22, 0.22);
+        showToast(`🛡️ 鏘！巨鮟鱇鐵甲減傷（-${dmg}，剩 ${a.hp} HP）！用長引信＋偽裝魚頭誘牠吞彈秒殺！`, 3.6);
+      }
+    }
+  }
+
+  // Stage 2: Floating Explosive Gas Barrels chain-ignition!
+  for (const gb of gasBarrels) {
+    if (gb.exploded || gb.ignited) continue;
+    if (gb.pos.distanceTo(pos) <= radius * 1.2 + 0.9) {
+      gb.ignited = true;
+      gb.fuseTimer = 0.22 + Math.random() * 0.18;
+      state.barrelsPopped += 1;
+      state.score += 60;
+      state.eggsHit.push({ name: '引爆海上危險瓦斯桶', bonus: 60 });
+      lootEggs.push('危險瓦斯桶');
+      lootTotal += 60;
+    }
+  }
+
+  // Stage 2: Seabed Hydrothermal Geysers eruption!
+  for (const gy of geysers) {
+    if (!isEmpty && gy.pos.distanceTo(pos) <= radius * 1.25 + 1.8) {
+      const wasIdle = gy.eruptTimer <= 0;
+      gy.eruptTimer = 12.0;
+      if (!gy.rewarded) {
+        gy.rewarded = true;
+        state.score += 180;
+        state.eggsHit.push({ name: '炸醒海底地熱噴泉', bonus: 180 });
+        lootEggs.push('海底地熱噴泉');
+        lootTotal += 180;
+      }
+      if (wasIdle) {
+        showToast('🌋 海底地熱噴泉大噴發！深海皇帶魚全被沖上淺水了！', 3.8);
+      }
+    }
+  }
+
+  // Stage 2: Sunken Eldritch Ancient Idol destruction!
+  if (ancientIdol && !ancientIdol.destroyed && !isEmpty) {
+    const idDist = ancientIdol.pos.distanceTo(pos);
+    const idReach = radius * 1.3 + 2.4;
+    if (idDist <= idReach) {
+      const falloff = Math.pow(Math.max(0.15, 1 - Math.max(0, idDist - 1.8) / idReach), 1.2);
+      const dmg = Math.max(15, Math.round((34 + packs * 22) * falloff));
+      ancientIdol.hp = Math.max(0, ancientIdol.hp - dmg);
+      const violetRing = new THREE.Mesh(
+        new THREE.RingGeometry(0.7, 1.15, 48),
+        new THREE.MeshBasicMaterial({ color: 0xd06bff, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false })
+      );
+      violetRing.rotation.x = -Math.PI / 2;
+      violetRing.position.set(ancientIdol.pos.x, SEA_Y + 0.3, ancientIdol.pos.z);
+      scene.add(violetRing);
+      shockRings.push({ mesh: violetRing, life: 1.6, maxLife: 1.6, expand: 18, baseOpacity: 0.9 });
+
+      if (ancientIdol.hp <= 0) {
+        ancientIdol.destroyed = true;
+        ancientIdol.floatingHead = true;
+        ancientIdol.vel.set((Math.random() - 0.5) * 6, 36, (Math.random() - 0.5) * 6);
+        ancientIdol.angVel.set(4, 7, 5);
+        state.idolDestroyed = true;
+        state.score += 900;
+        state.eggsHit.push({ name: '🗿 炸碎深淵古神石像（黃金鴨神降臨）', bonus: 900 });
+        lootEggs.push('深淵古神石像');
+        lootTotal += 900;
+        spawnRubberDucks(ancientIdol.pos.clone(), true);
+        showToast('🐙💥 深淵古神石像徹底炸裂！+$900 並噴出滿海黃金橡膠鴨！', 4.6);
+      } else {
+        const pct = Math.ceil((ancientIdol.hp / ancientIdol.maxHp) * 100);
+        ancientIdol.eyeMat.color.setHex(0xff3be8);
+        showToast(`🗿 海底古神石像龜裂震動！（-${dmg}，剩餘耐久 ${pct}%）`, 3.4);
+      }
     }
   }
 
@@ -1793,7 +3026,7 @@ function triggerExplosion(pos, packs, heldInHand = false) {
       e.floatPhase = Math.random() * Math.PI * 2;
       e.vel.set((Math.random() - 0.5) * 12, 22 + Math.random() * 10, (Math.random() - 0.5) * 12);
       e.angVel.set(4, 6, 5);
-      state.eggsHit.push({ name: e.name, bonus: e.bonus });
+      state.eggsHit.push({ name: `海底彩蛋：${e.name}`, bonus: e.bonus });
       state.score += e.bonus;
       lootEggs.push(e.name);
       lootTotal += e.bonus;
@@ -1802,37 +3035,80 @@ function triggerExplosion(pos, packs, heldInHand = false) {
     }
   }
 
-  // Great White Shark hit check (1 pack at close enough range kills it!)
+  // Great White Shark HP + distance damage falloff + 25s enraged surround!
   if (shark.alive) {
-    const sharkDist = shark.pos.distanceTo(pos);
-    if (isEmpty && sharkDist <= 9.0) {
-      // Empty fuse provokes shark early only if shark attacks are enabled
-      if (DEV_CONFIG.sharkAttackEnabled && shark.state === 'patrol') {
-        shark.state = 'taunt';
-        shark.stateTimer = DEV_CONFIG.sharkTauntDuration;
-        sound.playSharkTaunt(shark.pos);
-        showToast('🦈 你拿空引信砸怒大白鯊了！');
+    const isInternalShark = Boolean(opts.internalShark);
+    const centerDist = shark.pos.distanceTo(pos);
+    const bodyHit = !isEmpty && touches(shark.mesh, pos, 0.65, 'shark');
+    const effDist = isInternalShark || bodyHit ? 0 : Math.max(0, centerDist - 2.4);
+    const maxDmgDist = isEmpty ? 8.5 : radius * 1.55 + 2.2;
+
+    if (isInternalShark || effDist <= maxDmgDist) {
+      let dmg = 0;
+      if (isInternalShark) {
+        dmg = 9999;
+      } else if (isEmpty) {
+        dmg = 5;
+      } else {
+        // Closer = massive damage, farther away = much less damage!
+        const ratio = Math.max(0, 1 - effDist / maxDmgDist);
+        const falloff = Math.pow(ratio, 1.45);
+        const peakDmg = 58 + packs * 30;
+        dmg = Math.max(7, Math.round(peakDmg * falloff));
       }
-    } else if (!isEmpty && touches(shark.mesh,pos,radius,'shark')) {
-      shark.alive = false;
-      shark.ragdoll = true;
-      shark.bend = { y: 0.55, x: 0.35, speed: 7.5, dir: Math.random() < 0.5 ? 1 : -1 };
-      shark.vel.set((Math.random() - 0.5) * 14, 28, (Math.random() - 0.5) * 14);
-      shark.angVel.set(10, 7, 12);
-      state.score += SHARK_BOUNTY;
-      lootShark = true;
-      lootTotal += SHARK_BOUNTY;
-      showToast(`🦈💥 一發秒殺大白鯊！+$${SHARK_BOUNTY}（可繼續釣魚）`, 4.0);
+
+      shark.hp = Math.max(0, shark.hp - dmg);
+      if (shark.hp <= 0) {
+        const bounty = currentStage.sharkBounty || SHARK_BOUNTY;
+        shark.alive = false;
+        shark.ragdoll = true;
+        shark.swallowedBomb = null;
+        if (shark.bellyGlow) shark.bellyGlow.material.opacity = 0;
+        shark.bend = { y: 0.55, x: 0.35, speed: 7.5, dir: Math.random() < 0.5 ? 1 : -1 };
+        shark.vel.set((Math.random() - 0.5) * 14, 29, (Math.random() - 0.5) * 14);
+        shark.angVel.set(10, 7, 12);
+        state.score += bounty;
+        lootShark = true;
+        lootTotal += bounty;
+        showToast(
+          isInternalShark
+            ? `🦈💥 大白鯊吞下炸彈從體內炸上天！+$${bounty}！`
+            : `🦈💥 成功炸飛大白鯊！+$${bounty}（可繼續釣魚）`,
+          4.2
+        );
+      } else {
+        // Wounded non-lethally -> enters 25-second enraged orbit around the ship before ramming!
+        const away = shark.pos.clone().sub(pos);
+        if (away.lengthSq() > 0.01) shark.vel.addScaledVector(away.normalize(), 5.5);
+        spawnWaterRipple(shark.pos.x, shark.pos.z, 0.65, 5.5, 1.25, 0.8);
+        if (shark.state !== 'enraged' && shark.state !== 'ram') {
+          shark.state = 'enraged';
+          shark.stateTimer = DEV_CONFIG.sharkTauntDuration; // Default 25.0s!
+          shark.orbitAngle = Math.atan2(shark.pos.z, shark.pos.x);
+          sound.playSharkTaunt(shark.pos);
+          showToast(
+            `🦈💢 大白鯊受傷暴怒（-${dmg} HP，剩 ${shark.hp}/${shark.maxHp}）！環繞船隻 ${Math.round(shark.stateTimer)} 秒後撞船！`,
+            4.4
+          );
+        } else {
+          sound.playSharkTaunt(shark.pos);
+          showToast(
+            `💥 再創大白鯊 -${dmg} HP！（剩 ${shark.hp}/${shark.maxHp} · ${Math.ceil(shark.stateTimer)}s 後撞船）`,
+            3.4
+          );
+        }
+      }
     }
   }
 
-  sound.reward(lootTotal);
-  // Show unboxing loot popup for this blast!
-  showLootPopup(lootBySpecies, lootEggs, lootShark, lootTotal, isEmpty);
+  if (!isSub || lootTotal > 0) {
+    sound.reward(lootTotal);
+    showLootPopup(lootBySpecies, lootEggs, lootShark, lootTotal, isEmpty);
+  }
 
   // BIG CATCH bonus juice: extra slow-mo, bigger FOV punch & golden ring!
   const catchCount = Object.values(lootBySpecies).reduce((a, b) => a + b, 0);
-  if (!isEmpty && (catchCount >= 12 || lootShark)) {
+  if (!isEmpty && !isSub && (catchCount >= 12 || lootShark || state.idolDestroyed)) {
     state.slowmoTimer = Math.max(state.slowmoTimer, DEV_CONFIG.slowmoDuration + 1.2);
     state.fovPunch = Math.min(24, state.fovPunch + 6);
     const goldRing = new THREE.Mesh(
@@ -1864,6 +3140,7 @@ function triggerExplosion(pos, packs, heldInHand = false) {
     const chainRadius = Math.max(4.5, radius * 1.15);
     let chained = 0;
     for (const other of activeBombs) {
+      if (other.isSubmunition) continue;
       const wp = new THREE.Vector3();
       other.mesh.getWorldPosition(wp);
       if (wp.distanceTo(pos) <= chainRadius) {
@@ -1891,18 +3168,27 @@ function triggerExplosion(pos, packs, heldInHand = false) {
     }
   }
 
-  // Self-destruct / Boat shatter checks
+  // Self-destruct / Boat HP distance damage checks
   if (heldInHand && !isEmpty) {
-    spawnPlayerRagdoll(player.pos.clone(), new THREE.Vector3((Math.random() - 0.5) * 6, 26, (Math.random() - 0.5) * 6));
-    shatterBoat(pos);
+    spawnPlayerRagdoll(getPlayerWorldPos(), new THREE.Vector3((Math.random() - 0.5) * 6, 26, (Math.random() - 0.5) * 6));
+    shatterBoat(pos, 'blast');
     triggerEnding('《自爆藝術家》', '引信燒完你還拿在手上，當場原地升天！', '手滑冠軍');
     return;
   }
 
-  // Close blast wrecks the boat!
-  const boatDist = new THREE.Vector3(pos.x, DECK_Y, pos.z).distanceTo(new THREE.Vector3(0, DECK_Y, 0));
-  if (!isEmpty && state.boatAlive && boatDist < Math.max(3.2, radius * 0.56)) {
-    shatterBoat(pos);
+  const localBlast = worldToBoatLocal(pos);
+  const boatDist = Math.hypot(
+    Math.max(0, Math.abs(localBlast.x) - BOAT_HALF_W * 0.55),
+    Math.max(0, Math.abs(localBlast.z) - BOAT_HALF_L * 0.55)
+  );
+  if (!isEmpty && state.boatAlive) {
+    if (boatDist < Math.max(2.4, radius * 0.42)) {
+      damageBoat(state.shipMaxHp, pos, 'blast');
+    } else if (boatDist < Math.max(3.5, radius * 0.58)) {
+      damageBoat(2, pos, 'blast');
+    } else if (boatDist < Math.max(4.6, radius * 0.72)) {
+      damageBoat(1, pos, 'blast');
+    }
   }
 }
 
@@ -1916,7 +3202,10 @@ let _waterNormalTick = 0;
 
 function updateWater(dt) {
   waveTime += dt;
-  waterMat.uniforms.time.value=waveTime;
+  waterMat.uniforms.time.value = waveTime;
+  waterMat.uniforms.boatPos.value.set(boatNav.pos.x, boatNav.pos.z);
+  waterMat.uniforms.boatYaw.value = boatNav.yaw;
+  waterMat.uniforms.boatAlive.value = state.boatAlive ? 1.0 : 0.0;
 
   // Advance active explosion wave impulses and check delayed impact on boat hull
   for (let i = waterImpulses.length - 1; i >= 0; i--) {
@@ -1924,12 +3213,16 @@ function updateWater(dt) {
     imp.age += dt;
     const waveFront = imp.age * imp.speed;
     if (!imp.hitBoat && state.boatAlive) {
-      const distToBoat = Math.hypot(imp.x, imp.z);
+      const rx = imp.x - boatNav.pos.x;
+      const rz = imp.z - boatNav.pos.z;
+      const distToBoat = Math.hypot(rx, rz);
       if (waveFront >= distToBoat - 2.0) {
         imp.hitBoat = true;
         const falloff = Math.max(0.15, Math.min(1.2, imp.strength / (1.5 + distToBoat * 0.08)));
-        const dirX = distToBoat > 0.1 ? -imp.x / distToBoat : 0;
-        const dirZ = distToBoat > 0.1 ? -imp.z / distToBoat : 1;
+        const localImp = worldToBoatLocal(new THREE.Vector3(imp.x, DECK_Y, imp.z));
+        const lLen = Math.hypot(localImp.x, localImp.z) || 1;
+        const dirX = -localImp.x / lLen;
+        const dirZ = -localImp.z / lLen;
         boatPhys.heaveVel += 3.2 * falloff;
         boatPhys.pitchVel += -dirZ * 0.9 * falloff;
         boatPhys.rollVel += dirX * 1.0 * falloff;
@@ -1988,6 +3281,87 @@ function updateWater(dt) {
 
 function updateBoatPhysics(dt) {
   if (!state.boatAlive) return;
+
+  // --- Tank-Style Throttle + Water Inertia & Steering Physics ---
+  if (state.phase === 'playing') {
+    const gearInfo = THROTTLE_GEARS[String(boatNav.throttle)] || THROTTLE_GEARS['0'];
+    const targetSpeed = gearInfo.speed;
+
+    if (boatNav.throttle === 0) {
+      // Braking on water is hard! Zero throttle only relies on low water drag to coast down.
+      boatNav.speed *= Math.pow(0.48, dt);
+      if (Math.abs(boatNav.speed) < 0.04) boatNav.speed = 0;
+    } else {
+      // Counter-thrusting in reverse brakes harder than coasting, forward thrust builds steadily.
+      const reversingAgainstMomentum = Math.sign(targetSpeed) !== 0 && Math.sign(boatNav.speed) !== 0 && Math.sign(targetSpeed) !== Math.sign(boatNav.speed);
+      const accel = reversingAgainstMomentum ? 4.2 : 2.65;
+      const diff = targetSpeed - boatNav.speed;
+      const step = Math.sign(diff) * Math.min(Math.abs(diff), accel * dt);
+      boatNav.speed += step;
+    }
+
+    // Steering input only active while at the helm (throttle stays wherever you left it!)
+    let steerInput = 0;
+    if (state.mode === 'helm' && !state.devOpen) {
+      if (keys['KeyA'] || keys['ArrowLeft']) steerInput += 1;
+      if (keys['KeyD'] || keys['ArrowRight']) steerInput -= 1;
+    }
+    boatNav.steerVisual = THREE.MathUtils.lerp(boatNav.steerVisual, steerInput, Math.min(1, 6.5 * dt));
+
+    const speedFactor = 0.52 + Math.min(1, Math.abs(boatNav.speed) / 6.0) * 0.52;
+    const revSign = boatNav.speed < -0.7 ? -0.85 : 1.0;
+    const targetAngVel = steerInput * 0.92 * speedFactor * revSign;
+    const angRate = steerInput !== 0 ? 2.6 : 1.75; // Noticeable angular inertia on water!
+    boatNav.angVel = THREE.MathUtils.lerp(boatNav.angVel, targetAngVel, Math.min(1, angRate * dt));
+
+    const deltaYaw = boatNav.angVel * dt;
+    if (Math.abs(deltaYaw) > 0.00001) {
+      boatNav.yaw += deltaYaw;
+      if (!state.inWater) {
+        player.yaw += deltaYaw;
+        player.periYaw += deltaYaw;
+      }
+    }
+
+    // Forward direction of boat is local -Z -> world (-sin(yaw), 0, -cos(yaw))
+    const fwdX = -Math.sin(boatNav.yaw);
+    const fwdZ = -Math.cos(boatNav.yaw);
+    boatNav.vel.set(fwdX * boatNav.speed, 0, fwdZ * boatNav.speed);
+    boatNav.pos.x += boatNav.vel.x * dt;
+    boatNav.pos.z += boatNav.vel.z * dt;
+
+    // Soft sea-buoy boundary so unmanned ship never sails off the ocean plane!
+    if (boatNav.boundaryToastCd > 0) boatNav.boundaryToastCd -= dt;
+    const distFromOrigin = Math.hypot(boatNav.pos.x, boatNav.pos.z);
+    if (distFromOrigin > BOAT_MAX_RANGE) {
+      const nx = boatNav.pos.x / distFromOrigin;
+      const nz = boatNav.pos.z / distFromOrigin;
+      boatNav.pos.x = nx * BOAT_MAX_RANGE;
+      boatNav.pos.z = nz * BOAT_MAX_RANGE;
+      boatNav.speed *= 0.35;
+      if (boatNav.boundaryToastCd <= 0) {
+        boatNav.boundaryToastCd = 3.5;
+        showToast('🌊 已抵達海域邊界！請轉舵掉頭或拉回油門！', 2.4);
+      }
+    }
+
+    // Subtle wake ripples when cruising
+    if (Math.abs(boatNav.speed) > 0.7) {
+      boatNav.wakeTimer -= dt;
+      if (boatNav.wakeTimer <= 0) {
+        boatNav.wakeTimer = THREE.MathUtils.clamp(0.52 - Math.abs(boatNav.speed) * 0.032, 0.18, 0.48);
+        const bowW = boatLocalToWorld(new THREE.Vector3(0, SEA_Y, boatNav.speed > 0 ? -BOAT_HALF_L - 0.9 : BOAT_HALF_L + 0.3));
+        spawnWaterRipple(bowW.x, bowW.z, 0.35, 2.4 + Math.abs(boatNav.speed) * 0.22, 1.05, 0.42);
+      }
+    }
+
+    if (state.mode === 'helm') {
+      helmSpeedEl.textContent = `${boatNav.speed.toFixed(1)} m/s`;
+    }
+  } else {
+    boatNav.vel.set(0, 0, 0);
+  }
+
   // Restoring spring + damping for heave, pitch, roll
   const kHeave = 14.0;
   const dHeave = 3.2;
@@ -2002,16 +3376,35 @@ function updateBoatPhysics(dt) {
   boatPhys.rollVel += (-boatPhys.roll * kRot - boatPhys.rollVel * dRot) * dt;
   boatPhys.roll += boatPhys.rollVel * dt;
 
-  // Apply gentle ambient sea bob + explosion heave/tilt
+  // Apply ambient sea bob + explosion heave/tilt + driving bank & bow lift
   const idleHeave = Math.sin(waveTime * 1.25) * 0.06;
-  boatGroup.position.y = idleHeave + THREE.MathUtils.clamp(boatPhys.heaveY, -1.8, 3.2);
-  boatGroup.rotation.z = Math.sin(waveTime * 1.1) * 0.015 + THREE.MathUtils.clamp(boatPhys.roll, -0.45, 0.45);
-  boatGroup.rotation.x = Math.cos(waveTime * 0.85) * 0.012 + THREE.MathUtils.clamp(boatPhys.pitch, -0.38, 0.38);
+  const speedPitch = THREE.MathUtils.clamp(boatNav.speed * 0.0085, -0.05, 0.09);
+  const turnRoll = THREE.MathUtils.clamp(-boatNav.angVel * 0.14 * Math.min(1, Math.abs(boatNav.speed) / 4.5 + 0.25), -0.14, 0.14);
+  boatGroup.position.set(
+    boatNav.pos.x,
+    idleHeave + THREE.MathUtils.clamp(boatPhys.heaveY, -1.8, 3.2),
+    boatNav.pos.z
+  );
+  boatGroup.rotation.y = boatNav.yaw;
+  boatGroup.rotation.z = Math.sin(waveTime * 1.1) * 0.015 + turnRoll + THREE.MathUtils.clamp(boatPhys.roll, -0.45, 0.45);
+  boatGroup.rotation.x = Math.cos(waveTime * 0.85) * 0.012 + speedPitch + THREE.MathUtils.clamp(boatPhys.pitch, -0.38, 0.38);
+
+  // Animate bow steering wheel spokes & tank-style throttle lever pitch!
+  if (wheelSpokes) {
+    wheelSpokes.rotation.z = THREE.MathUtils.lerp(wheelSpokes.rotation.z, boatNav.steerVisual * 1.35, Math.min(1, 8 * dt));
+  }
+  if (throttleHandlePivot) {
+    // Push forward (-X rotation) for positive gears, pull back (+X rotation) for reverse (-1)
+    const targetLeverX = -boatNav.throttle * 0.28;
+    throttleHandlePivot.rotation.x = THREE.MathUtils.lerp(throttleHandlePivot.rotation.x, targetLeverX, Math.min(1, 12 * dt));
+  }
 }
 
-// Invisible boat hull collider so dead fish, shark & eggs bounce off and never clip into the ship!
+// Invisible boat hull collider (rotated & translated with the moving boat!)
+const _hullTmpLocal = new THREE.Vector3();
 function bounceOffBoatHull(pos, vel, radius = 0.6, horizontalOnly = false) {
   if (!state.boatAlive) return;
+  worldToBoatLocal(pos, _hullTmpLocal);
   const minX = -BOAT_HALF_W - radius;
   const maxX = BOAT_HALF_W + radius;
   const minZ = -BOAT_HALF_L - 1.35 - radius; // Covers pointed bow
@@ -2019,37 +3412,45 @@ function bounceOffBoatHull(pos, vel, radius = 0.6, horizontalOnly = false) {
   const minY = DECK_Y - 1.35 - radius * 0.45;
   const maxY = horizontalOnly ? DECK_Y + 2.0 : DECK_Y - 0.05;
 
-  if (pos.x <= minX || pos.x >= maxX || pos.z <= minZ || pos.z >= maxZ) return;
-  if (pos.y <= minY || pos.y >= maxY) return;
+  if (_hullTmpLocal.x <= minX || _hullTmpLocal.x >= maxX || _hullTmpLocal.z <= minZ || _hullTmpLocal.z >= maxZ) return;
+  if (_hullTmpLocal.y <= minY || _hullTmpLocal.y >= maxY) return;
 
-  const dL = pos.x - minX;
-  const dR = maxX - pos.x;
-  const dF = pos.z - minZ;
-  const dB = maxZ - pos.z;
-  const dBot = horizontalOnly ? Infinity : pos.y - minY;
+  const dL = _hullTmpLocal.x - minX;
+  const dR = maxX - _hullTmpLocal.x;
+  const dF = _hullTmpLocal.z - minZ;
+  const dB = maxZ - _hullTmpLocal.z;
+  const dBot = horizontalOnly ? Infinity : _hullTmpLocal.y - minY;
+
+  const c = Math.cos(boatNav.yaw);
+  const s = Math.sin(boatNav.yaw);
+  let lvx = vel.x * c - vel.z * s;
+  let lvz = vel.x * s + vel.z * c;
 
   const m = Math.min(dL, dR, dF, dB, dBot);
   const bounce = 0.55;
   if (m === dL) {
-    pos.x = minX;
-    if (vel.x > 0) vel.x = -vel.x * bounce;
-    vel.x -= 0.25;
+    _hullTmpLocal.x = minX;
+    if (lvx > 0) lvx = -lvx * bounce;
+    lvx -= 0.25;
   } else if (m === dR) {
-    pos.x = maxX;
-    if (vel.x < 0) vel.x = -vel.x * bounce;
-    vel.x += 0.25;
+    _hullTmpLocal.x = maxX;
+    if (lvx < 0) lvx = -lvx * bounce;
+    lvx += 0.25;
   } else if (m === dF) {
-    pos.z = minZ;
-    if (vel.z > 0) vel.z = -vel.z * bounce;
-    vel.z -= 0.25;
+    _hullTmpLocal.z = minZ;
+    if (lvz > 0) lvz = -lvz * bounce;
+    lvz -= 0.25;
   } else if (m === dB) {
-    pos.z = maxZ;
-    if (vel.z < 0) vel.z = -vel.z * bounce;
-    vel.z += 0.25;
+    _hullTmpLocal.z = maxZ;
+    if (lvz < 0) lvz = -lvz * bounce;
+    lvz += 0.25;
   } else {
-    pos.y = minY;
+    _hullTmpLocal.y = minY;
     if (vel.y > 0) vel.y = -vel.y * bounce;
   }
+  boatLocalToWorld(_hullTmpLocal, pos);
+  vel.x = lvx * c + lvz * s;
+  vel.z = -lvx * s + lvz * c;
 }
 
 const _fishTmpLook = new THREE.Vector3();
@@ -2073,14 +3474,18 @@ function spawnWaterRipple(x, z, innerR = 0.28, expand = 3.2, life = 1.15, opacit
 
 const FISH_WATER_PHYS = {
   sardine: { entryY: 0.30, dragY: 0.04, dragXZ: 0.14, dragAng: 0.10, buoyancy: 8.6, maxDepth: 1.5, rollRate: 2.8, wobble: 0.0, bubbles: 2 },
+  puffer:  { entryY: 0.26, dragY: 0.05, dragXZ: 0.16, dragAng: 0.12, buoyancy: 9.4, maxDepth: 1.4, rollRate: 3.1, wobble: 0.18, bubbles: 3 },
   tuna:    { entryY: 0.45, dragY: 0.09, dragXZ: 0.22, dragAng: 0.16, buoyancy: 5.2, maxDepth: 3.2, rollRate: 1.8, wobble: 0.25, bubbles: 4 },
+  oarfish: { entryY: 0.50, dragY: 0.12, dragXZ: 0.28, dragAng: 0.22, buoyancy: 4.1, maxDepth: 4.2, rollRate: 1.35, wobble: 0.45, bubbles: 5 },
   sunfish: { entryY: 0.58, dragY: 0.16, dragXZ: 0.34, dragAng: 0.28, buoyancy: 3.0, maxDepth: 5.2, rollRate: 0.95, wobble: 0.65, bubbles: 7 },
 };
 
-function spawnSplashBubbles(pos, count, scale = 1.0) {
+const chumBubbleMat = new THREE.MeshBasicMaterial({ color: 0xa4ff4f, transparent: true, opacity: 0.78 });
+
+function spawnSplashBubbles(pos, count, scale = 1.0, mat = bubbleMat) {
   for (let i = 0; i < count; i++) {
     if (debris.length >= 195) break;
-    const b = new THREE.Mesh(bubbleGeo, bubbleMat);
+    const b = new THREE.Mesh(bubbleGeo, mat);
     const s = (0.45 + Math.random() * 0.75) * scale;
     b.scale.setScalar(s);
     b.position.set(
@@ -2105,17 +3510,34 @@ function spawnSplashBubbles(pos, count, scale = 1.0) {
 }
 
 function fishBodyRadius(species) {
-  return species === 'sunfish' ? 1.55 : species === 'tuna' ? 0.95 : 0.45;
+  return species === 'sunfish' ? 1.08
+    : species === 'oarfish' ? 0.92
+    : species === 'tuna' ? 0.67
+    : species === 'puffer' ? 0.48
+    : 0.32;
 }
 
 function updateFish(dt) {
   const count = fishes.length;
   const maxStepDt = Math.min(dt, 0.05);
+  const fearActive = Boolean(currentStage.fearEnabled) && DEV_CONFIG.globalFearMult > 0;
+
+  // Global Fear slowly decays back toward the stage baseline between blasts
+  if (fearActive) {
+    const baseFear = currentStage.baseGlobalFear || 0;
+    if (state.globalFear > baseFear) {
+      state.globalFear = Math.max(baseFear, state.globalFear - 0.035 * dt);
+    } else if (state.globalFear < baseFear) {
+      state.globalFear = Math.min(baseFear, state.globalFear + 0.05 * dt);
+    }
+  } else {
+    state.globalFear = 0;
+  }
 
   for (let i = 0; i < count; i++) {
     const f = fishes[i];
     if (f.ragdoll) {
-      const hullPad = f.species === 'sunfish' ? 1.55 : f.species === 'tuna' ? 0.95 : 0.55;
+      const hullPad = f.species === 'sunfish' ? 1.1 : f.species === 'tuna' ? 0.68 : 0.42;
       if (f.floating) {
         // Bob visibly on the sea surface (belly-up / tilted sideways) so players see tons of dead fish!
         const bob = Math.sin(waveTime * 2.1 + f.floatPhase) * 0.09;
@@ -2184,17 +3606,19 @@ function updateFish(dt) {
         bounceOffBoatHull(f.pos, f.vel, hullPad, false);
       }
 
-      // Chance to land & pile up inside the boat!
+      // Chance to land & pile up inside the moving boat!
+      const localFishP = state.boatAlive ? worldToBoatLocal(f.pos, _hullTmpLocal) : null;
       if (
-        state.boatAlive &&
+        localFishP &&
         f.vel.y < 0 &&
-        Math.abs(f.pos.x) < BOAT_HALF_W - 0.3 &&
-        Math.abs(f.pos.z) < BOAT_HALF_L - 0.3 &&
-        f.pos.y <= DECK_Y + 0.22 &&
-        f.pos.y >= DECK_Y - 0.6
+        Math.abs(localFishP.x) < BOAT_HALF_W - 0.3 &&
+        Math.abs(localFishP.z) < BOAT_HALF_L - 0.3 &&
+        localFishP.y <= DECK_Y + 0.22 &&
+        localFishP.y >= DECK_Y - 0.6
       ) {
-        f.pos.y = DECK_Y + 0.22;
-        f.vel.multiplyScalar(0.2);
+        localFishP.y = DECK_Y + 0.22;
+        boatLocalToWorld(localFishP, f.pos);
+        f.vel.copy(boatNav.vel);
         f.angVel.multiplyScalar(0.2);
       } else if (f.pos.y <= SEA_Y + 0.05 && f.vel.y <= 1.2) {
         // Enter the water smoothly instead of bouncing off a hard floor!
@@ -2298,39 +3722,120 @@ function updateFish(dt) {
       f.vel.z += sepZ * 6.8 * dt;
     }
 
-    // Gentle pull toward patrol area around the boat
-    const midY = (cfg.depthMin + cfg.depthMax) * 0.5;
-    const tcX = -fx;
+    // Gentle pull toward patrol area around the boat (or sonic-flushed shallow band!)
+    let effMinY = cfg.depthMin;
+    let effMaxY = cfg.depthMax;
+    if (f.sonicLiftTimer > 0) {
+      f.sonicLiftTimer -= dt;
+      effMinY = -6.5;
+      effMaxY = -2.2;
+      f.vel.y += 9.5 * dt;
+    }
+
+    // Independent Lure / Chum Buckets strongly pull nearby fish into a feeding ball & calm their fear!
+    let luredByBait = false;
+    for (let k = 0; k < activeBuckets.length; k++) {
+      const bk = activeBuckets[k];
+      if (bk.state !== 'water' || bk.life <= 1.2) continue;
+      const bdx = bk.pos.x - fx;
+      const bdy = Math.max(cfg.depthMin, bk.pos.y - 2.6) - fy;
+      const bdz = bk.pos.z - fz;
+      const hDist = Math.hypot(bdx, bdz);
+      const bd = Math.hypot(bdx, bdy * 0.45, bdz);
+      if (hDist < 26 && bd > 0.5) {
+        const pull = (16.0 * dt) / Math.max(1.2, bd);
+        f.vel.x += bdx * pull;
+        f.vel.y += bdy * pull * 0.7;
+        f.vel.z += bdz * pull;
+        effMinY = Math.min(effMinY, Math.max(SEABED_Y + 1.5, bk.pos.y - 6.0));
+        effMaxY = Math.max(effMaxY, Math.min(-1.0, bk.pos.y - 0.6));
+        luredByBait = true;
+      }
+    }
+
+    // Stage 2+ Global Fear + Per-Species Local Fear bomb dodging!
+    // Disguised bombs never trigger fear; chum-lured fish have greatly suppressed fear!
+    let fearDodging = false;
+    const fearCfg = cfg.fear || { sensitivity: 1.0, detectRadius: 11.0, fleeSpeed: 2.0, decay: 0.28 };
+    if (fearActive) {
+      let dodgeX = 0, dodgeY = 0, dodgeZ = 0;
+      const globalMult = (1 + state.globalFear * 0.85) * DEV_CONFIG.globalFearMult;
+      const detectR = fearCfg.detectRadius * globalMult;
+      for (let k = 0; k < activeBombs.length; k++) {
+        const bm = activeBombs[k];
+        if (bm.state !== 'water' || bm.mod === 'disguise' || bm.isSubmunition) continue;
+        const dx = fx - bm.pos.x;
+        const dy = fy - bm.pos.y;
+        const dz = fz - bm.pos.z;
+        const d = Math.hypot(dx, dy, dz);
+        if (d < detectR && d > 0.05) {
+          const proximity = 1 - d / detectR;
+          const suppress = luredByBait ? 0.22 : 1.0;
+          f.localFear = Math.min(1.0, (f.localFear || 0) + proximity * fearCfg.sensitivity * globalMult * suppress * 2.4 * dt);
+          const push = (14.5 + state.globalFear * 11.0) * fearCfg.sensitivity * suppress * proximity * dt / d;
+          dodgeX += dx * push;
+          dodgeY += dy * push * 0.35;
+          dodgeZ += dz * push;
+          fearDodging = true;
+        }
+      }
+      if (fearDodging) {
+        f.vel.x += dodgeX;
+        f.vel.y += dodgeY;
+        f.vel.z += dodgeZ;
+      } else if (f.localFear > 0) {
+        f.localFear = Math.max(0, f.localFear - fearCfg.decay * (luredByBait ? 2.4 : 1.0) * dt);
+      }
+    } else {
+      f.localFear = 0;
+    }
+
+    const midY = (effMinY + effMaxY) * 0.5;
+    const home = f.homePos || { x: 0, z: -12 };
+    const homeR = f.homeRadius || 14;
+    const tcX = home.x - fx;
     const tcY = midY - fy;
-    const tcZ = -12 - fz;
+    const tcZ = home.z - fz;
     const tcLen = Math.hypot(tcX, tcY, tcZ);
-    if (tcLen > 16) {
+    if (!luredByBait && !fearDodging && tcLen > homeR) {
       const pull = (4.2 * dt) / tcLen;
       f.vel.x += tcX * pull;
       f.vel.y += tcY * pull;
       f.vel.z += tcZ * pull;
     }
-    if (f.pos.y > cfg.depthMax) f.vel.y -= 6 * dt;
-    if (f.pos.y < cfg.depthMin) f.vel.y += 6 * dt;
+    if (f.pos.y > effMaxY) f.vel.y -= 6 * dt;
+    if (f.pos.y < effMinY) f.vel.y += 6 * dt;
 
-    // Panicked burst away when a bomb splashes nearby!
-    let speedMul = 1.0;
-    let tailRate = 8 / cfg.scale;
-    if (f.spookTimer > 0) {
+    // Panicked burst away when a bomb splashes nearby OR when actively dodging out of fear!
+    let speedMul = luredByBait ? 1.38 : 1.0;
+    let tailRate = Math.min(14, 6.2 / cfg.scale);
+    if (fearActive && f.localFear > 0.12 && !luredByBait) {
+      const fleeBoost = THREE.MathUtils.lerp(1.0, fearCfg.fleeSpeed * (1 + state.globalFear * 0.25), f.localFear);
+      speedMul = Math.max(speedMul, fleeBoost);
+      tailRate *= 1 + f.localFear * 1.1;
+    }
+    if (f.spookTimer > 0 && !luredByBait) {
       f.spookTimer -= dt;
-      speedMul = 2.45;
-      tailRate *= 2.3;
+      speedMul = Math.max(speedMul, f.species === 'puffer' ? 1.65 : 2.45);
+      tailRate *= 2.0;
       if (f.spookDir) f.vel.addScaledVector(f.spookDir, 18 * dt);
+    }
+    if (f.species === 'puffer') {
+      const targetPuff = (f.spookTimer > 0 || f.localFear > 0.35) ? 1.0 : 0.0;
+      f.puffRatio = THREE.MathUtils.lerp(f.puffRatio || 0, targetPuff, Math.min(1, (targetPuff > 0 ? 9 : 2.5) * dt));
+      const baseS = f.mesh.userData.baseScale || 3 * cfg.scale;
+      f.mesh.scale.setScalar(baseS * (1 + f.puffRatio * 0.78));
     }
 
     const vLen = Math.hypot(f.vel.x, f.vel.y, f.vel.z) || 1;
     const vScale = (cfg.speed * speedMul) / vLen;
     f.vel.x *= vScale;
-    f.vel.y = THREE.MathUtils.clamp(f.vel.y * vScale, -cfg.speed * 0.28 * speedMul, cfg.speed * 0.28 * speedMul);
+    const maxVy = cfg.speed * (f.sonicLiftTimer > 0 || luredByBait ? 0.72 : 0.28) * speedMul;
+    f.vel.y = THREE.MathUtils.clamp(f.vel.y * vScale, -maxVy, maxVy);
     f.vel.z *= vScale;
     f.pos.addScaledVector(f.vel, dt);
-    if (f.pos.y > cfg.depthMax || f.pos.y < cfg.depthMin) {
-      f.pos.y = THREE.MathUtils.clamp(f.pos.y, cfg.depthMin, cfg.depthMax);
+    if (f.pos.y > effMaxY || f.pos.y < effMinY) {
+      f.pos.y = THREE.MathUtils.clamp(f.pos.y, effMinY, effMaxY);
       f.vel.y *= -0.6;
     }
     f.mesh.position.copy(f.pos);
@@ -2395,9 +3900,243 @@ function updateFish(dt) {
   }
 }
 
+function updateAnglers(dt) {
+  for (const a of anglers) {
+    if (!a.mesh) continue;
+    const baseS = a.mesh.userData.baseScale || 7.95;
+
+    if (a.ragdoll) {
+      a.mesh.scale.setScalar(baseS);
+      if (a.floating) {
+        const bob = Math.sin(waveTime * 1.5 + a.floatPhase) * 0.13;
+        a.pos.y = THREE.MathUtils.lerp(a.pos.y, SEA_Y + 0.14 + bob, Math.min(1, 3.0 * dt));
+        a.pos.x += a.vel.x * dt;
+        a.pos.z += a.vel.z * dt;
+        a.vel.x *= Math.pow(0.3, dt);
+        a.vel.z *= Math.pow(0.3, dt);
+        bounceOffBoatHull(a.pos, a.vel, 1.9, true);
+        a.mesh.rotation.z = THREE.MathUtils.lerp(a.mesh.rotation.z, a.floatRoll, Math.min(1, 2.4 * dt));
+        a.mesh.rotation.x = THREE.MathUtils.lerp(a.mesh.rotation.x, Math.sin(waveTime * 1.1) * 0.06, Math.min(1, 2.4 * dt));
+        a.mesh.position.copy(a.pos);
+        poseSwimmer(a.mesh, 'float', waveTime, a.phase, dt, a.bend);
+        continue;
+      }
+      a.vel.y -= 18 * dt;
+      a.pos.addScaledVector(a.vel, dt);
+      bounceOffBoatHull(a.pos, a.vel, 1.8, false);
+      a.mesh.position.copy(a.pos);
+      a.mesh.rotation.x += a.angVel.x * dt;
+      a.mesh.rotation.y += a.angVel.y * dt;
+      a.mesh.rotation.z += a.angVel.z * dt;
+      poseSwimmer(a.mesh, 'blast', waveTime, a.phase, dt, a.bend);
+      if (a.pos.y <= SEA_Y + 0.12 && a.vel.y <= 1.0) {
+        a.floating = true;
+        a.floatRoll = (Math.random() < 0.5 ? 1 : -1) * Math.PI * 0.53;
+        if (a.bend) a.bend.floatSign = Math.sin(a.floatRoll) >= 0 ? 1 : -1;
+        a.vel.y = 0;
+        bursts.push(burst(scene, new THREE.Vector3(a.pos.x, SEA_Y, a.pos.z), 3, true));
+        spawnWaterRipple(a.pos.x, a.pos.z, 0.55, 6.0, 1.4, 0.8);
+        sound.playSplash(0.95, a.pos);
+      }
+      continue;
+    }
+
+    // Pulse bioluminescent lantern lure
+    const bulb = a.mesh.getObjectByName('lureBulb');
+    if (bulb) {
+      bulb.scale.setScalar(0.88 + Math.sin(waveTime * 6.5 + a.phase) * 0.22);
+    }
+
+    // Handle countdown & dramatic glowing belly swelling when a lit bomb was swallowed!
+    if (a.swallowedBomb) {
+      const sb = a.swallowedBomb;
+      sb.fuseLeft -= dt;
+      const tick = Math.ceil(sb.fuseLeft);
+      if (tick < (sb.lastTick ?? 99) && tick >= 0) {
+        sb.lastTick = tick;
+        sound.playFuseTick(true, a.pos);
+      }
+      const progressRatio = 1 - THREE.MathUtils.clamp(sb.fuseLeft / Math.max(0.2, sb.fuseTotal), 0, 1);
+      const pulse = 0.5 + 0.5 * Math.sin(waveTime * (14 + progressRatio * 24));
+      a.mesh.scale.setScalar(baseS * (1 + progressRatio * 0.36 + pulse * 0.08));
+      if (a.bellyGlow) {
+        a.bellyGlow.material.opacity = 0.45 + pulse * 0.45;
+        a.bellyGlow.scale.setScalar(0.9 + progressRatio * 0.65 + pulse * 0.2);
+      }
+      if (Math.random() < 12 * dt) spawnSplashBubbles(a.pos, 1, 1.35);
+
+      if (sb.fuseLeft <= 0) {
+        const blastPos = a.pos.clone();
+        if (state.trackingBomb === a) {
+          state.trackingBomb = null;
+          state.trackBlastPos = blastPos.clone();
+          state.trackDist = 17;
+        }
+        a.swallowedBomb = null;
+        triggerExplosion(blastPos, Math.max(3, sb.packs + 2), false, { internalAngler: a, mod: sb.mod });
+        continue;
+      }
+    } else {
+      a.mesh.scale.setScalar(baseS);
+      if (a.bellyGlow) a.bellyGlow.material.opacity = 0;
+    }
+
+    // Check for enticing lit bomb in water to GULP down!
+    let targetBomb = null;
+    let bestScore = Infinity;
+    if (!a.swallowedBomb && state.phase === 'playing') {
+      for (const b of activeBombs) {
+        if (b.state !== 'water' || !b.lit || b.isSubmunition || b.fuseLeft <= 0.12) continue;
+        const d = a.pos.distanceTo(b.pos);
+        const attractRange = b.mod === 'disguise' ? 21.0 : b.pos.y < -14.5 ? 8.2 : 0;
+        if (d < attractRange && d < bestScore) {
+          bestScore = d;
+          targetBomb = b;
+        }
+      }
+    }
+
+    if (targetBomb) {
+      const toB = targetBomb.pos.clone().sub(a.pos);
+      const dist = toB.length();
+      if (dist < 2.75) {
+        // GULP! Swallow the lit bomb whole!
+        a.swallowedBomb = {
+          packs: targetBomb.packs,
+          mod: targetBomb.mod,
+          fuseLeft: targetBomb.fuseLeft,
+          fuseTotal: Math.max(0.5, targetBomb.fuseLeft),
+          lastTick: Math.ceil(targetBomb.fuseLeft),
+        };
+        if (state.trackingBomb === targetBomb) {
+          state.trackingBomb = a;
+        }
+        if (targetBomb.mesh.parent) targetBomb.mesh.parent.remove(targetBomb.mesh);
+        const idx = activeBombs.indexOf(targetBomb);
+        if (idx !== -1) activeBombs.splice(idx, 1);
+        sound.playSharkBite();
+        spawnSplashBubbles(a.pos, 7, 1.5);
+        showToast('😱 裝甲巨鮟鱇一口吞下燃燒中的炸彈！肚子發紅光倒數中！', 3.6);
+      } else {
+        toB.normalize();
+        a.vel.lerp(toB.multiplyScalar(11.5), Math.min(1, 5.0 * dt));
+      }
+    } else {
+      // Deep-trench prowling orbit
+      a.orbitAngle += dt * 0.34;
+      const r = 11.5 + Math.sin(a.orbitAngle * 1.8 + a.phase) * 5.0;
+      const desired = new THREE.Vector3(
+        Math.sin(a.orbitAngle) * r,
+        THREE.MathUtils.clamp(-24.5 + Math.sin(a.orbitAngle * 2.2 + a.phase) * 3.2, SEABED_Y + 2.2, -18.5),
+        -15 - Math.cos(a.orbitAngle) * 7.5
+      );
+      const dir = desired.sub(a.pos).normalize();
+      a.vel.lerp(dir.multiplyScalar(a.swallowedBomb ? 2.4 : 4.6), Math.min(1, 2.4 * dt));
+    }
+
+    a.pos.addScaledVector(a.vel, dt);
+    a.pos.y = THREE.MathUtils.clamp(a.pos.y, SEABED_Y + 1.8, -4.0);
+    a.mesh.position.copy(a.pos);
+    _fishTmpLook.set(a.pos.x + a.vel.x, a.pos.y + a.vel.y, a.pos.z + a.vel.z);
+    a.mesh.lookAt(_fishTmpLook);
+    poseSwimmer(a.mesh, 'swim', waveTime * (targetBomb || a.swallowedBomb ? 8.5 : 3.6), a.phase, dt);
+  }
+}
+
+function updateStageSetpieces(dt) {
+  // 1. Floating Explosive Gas Barrels
+  for (let i = gasBarrels.length - 1; i >= 0; i--) {
+    const gb = gasBarrels[i];
+    if (gb.exploded) continue;
+    gb.orbitAngle += dt * 0.11 * (i % 2 ? 1 : -1);
+    const targetX = Math.cos(gb.orbitAngle) * gb.orbitRadius;
+    const targetZ = -11 + Math.sin(gb.orbitAngle) * (gb.orbitRadius * 0.72);
+    gb.vel.x = THREE.MathUtils.lerp(gb.vel.x, (targetX - gb.pos.x) * 0.45, Math.min(1, 1.5 * dt));
+    gb.vel.z = THREE.MathUtils.lerp(gb.vel.z, (targetZ - gb.pos.z) * 0.45, Math.min(1, 1.5 * dt));
+    gb.pos.x += gb.vel.x * dt;
+    gb.pos.z += gb.vel.z * dt;
+    bounceOffBoatHull(gb.pos, gb.vel, 1.15, true);
+    const bob = Math.sin(waveTime * 2.2 + gb.phase) * 0.12;
+    gb.pos.y = SEA_Y + 0.12 + bob;
+    gb.mesh.position.copy(gb.pos);
+    gb.mesh.rotation.x = Math.sin(waveTime * 1.6 + gb.phase) * 0.14;
+    gb.mesh.rotation.y += dt * 0.35;
+
+    if (gb.ignited) {
+      gb.fuseTimer -= dt;
+      gb.mesh.scale.setScalar(1 + Math.sin(waveTime * 45) * 0.12);
+      if (gb.fuseTimer <= 0) {
+        gb.exploded = true;
+        scene.remove(gb.mesh);
+        triggerExplosion(gb.pos.clone(), 5, false, { isBarrel: true, isSubmunition: true });
+      }
+    }
+  }
+
+  // 2. Seabed Hydrothermal Geysers
+  for (const gy of geysers) {
+    if (gy.eruptTimer > 0) {
+      gy.eruptTimer -= dt;
+      gy.core.scale.setScalar(1 + Math.sin(waveTime * 20) * 0.25);
+      if (Math.random() < 28 * dt) {
+        spawnSplashBubbles(
+          new THREE.Vector3(
+            gy.pos.x + (Math.random() - 0.5) * 2.2,
+            SEABED_Y + 1.5 + Math.random() * Math.abs(SEABED_Y) * 0.75,
+            gy.pos.z + (Math.random() - 0.5) * 2.2
+          ),
+          2,
+          1.6
+        );
+      }
+      // Flush all deep fish above the geyser column upward!
+      for (const f of fishes) {
+        if (!f.alive || f.ragdoll) continue;
+        const hDist = Math.hypot(f.pos.x - gy.pos.x, f.pos.z - gy.pos.z);
+        if (hDist < 13.5) {
+          f.sonicLiftTimer = Math.max(f.sonicLiftTimer || 0, 3.5);
+          f.vel.y += 14 * dt;
+        }
+      }
+    } else if (Math.random() < 2.2 * dt) {
+      spawnSplashBubbles(gy.pos, 1, 0.95);
+    }
+  }
+
+  // 3. Sunken Eldritch Idol aura & blasted floating trophy head
+  if (ancientIdol) {
+    if (!ancientIdol.destroyed) {
+      ancientIdol.aura.rotation.z += dt * 0.9;
+      ancientIdol.aura.scale.setScalar(1 + Math.sin(waveTime * 3.2) * 0.08);
+    } else if (ancientIdol.floatingHead) {
+      if (ancientIdol.mesh.position.y < SEA_Y - 0.2 || ancientIdol.vel.y > 0.5) {
+        ancientIdol.vel.y -= 16 * dt;
+        ancientIdol.mesh.position.addScaledVector(ancientIdol.vel, dt);
+        ancientIdol.mesh.rotation.x += ancientIdol.angVel.x * dt;
+        ancientIdol.mesh.rotation.y += ancientIdol.angVel.y * dt;
+        if (ancientIdol.mesh.position.y >= SEA_Y && ancientIdol.vel.y > 0) {
+          // Let it arc into the air then splash back down!
+        } else if (ancientIdol.mesh.position.y <= SEA_Y + 0.1 && ancientIdol.vel.y <= 0) {
+          ancientIdol.vel.y = 0;
+          ancientIdol.mesh.position.y = SEA_Y;
+          spawnWaterRipple(ancientIdol.mesh.position.x, ancientIdol.mesh.position.z, 0.8, 7.5, 1.5, 0.85);
+          sound.playSplash(1.0, ancientIdol.mesh.position);
+        }
+      } else {
+        const bob = Math.sin(waveTime * 1.6) * 0.15;
+        ancientIdol.mesh.position.y = THREE.MathUtils.lerp(ancientIdol.mesh.position.y, SEA_Y - 2.1 + bob, Math.min(1, 3 * dt));
+        ancientIdol.mesh.rotation.z = Math.sin(waveTime * 1.1) * 0.16;
+        bounceOffBoatHull(ancientIdol.mesh.position, ancientIdol.vel, 1.8, true);
+      }
+    }
+  }
+}
+
 function updateShark(dt) {
   if (!shark.mesh) return;
+  const baseS = shark.mesh.userData.baseScale || 3.0;
   if (shark.ragdoll) {
+    shark.mesh.scale.setScalar(baseS);
     if (shark.floating) {
       // Massive Great White trophy bobs belly-up on the sea surface!
       const bob = Math.sin(waveTime * 1.4) * 0.14;
@@ -2432,7 +4171,37 @@ function updateShark(dt) {
     return;
   }
 
-  // If shark attack is disabled, keep patrolling peacefully!
+  // Handle countdown if the shark swallowed a float/disguise bomb!
+  if (shark.swallowedBomb) {
+    const sb = shark.swallowedBomb;
+    sb.fuseLeft -= dt;
+    const t = Math.ceil(sb.fuseLeft);
+    if (t < (sb.lastTick ?? 99) && t >= 0) {
+      sb.lastTick = t;
+      sound.playFuseTick(true, shark.pos);
+    }
+    const prog = 1 - THREE.MathUtils.clamp(sb.fuseLeft / Math.max(0.2, sb.fuseTotal), 0, 1);
+    const pulse = 0.5 + 0.5 * Math.sin(waveTime * 22);
+    shark.mesh.scale.setScalar(baseS * (1 + prog * 0.25 + pulse * 0.06));
+    if (shark.bellyGlow) shark.bellyGlow.material.opacity = 0.45 + pulse * 0.45;
+    if (sb.fuseLeft <= 0) {
+      const blastPos = shark.pos.clone();
+      if (state.trackingBomb === shark) {
+        state.trackingBomb = null;
+        state.trackBlastPos = blastPos.clone();
+        state.trackDist = 16;
+      }
+      shark.swallowedBomb = null;
+      triggerExplosion(blastPos, Math.max(2, sb.packs + 1), false, { internalShark: true, mod: sb.mod });
+      return;
+    }
+  } else {
+    shark.mesh.scale.setScalar(baseS);
+    if (shark.bellyGlow) shark.bellyGlow.material.opacity = 0;
+  }
+
+  // Legacy unprovoked taunt only runs if explicitly toggled ON in dev console;
+  // by default, shark only enters 25s 'enraged' orbit when hurt!
   if (!DEV_CONFIG.sharkAttackEnabled && (shark.state === 'taunt' || shark.state === 'lunge')) {
     shark.state = 'patrol';
     shark.stateTimer = 14.0;
@@ -2442,12 +4211,12 @@ function updateShark(dt) {
     if (DEV_CONFIG.sharkAttackEnabled) shark.stateTimer -= dt;
     poseSwimmer(shark.mesh, 'swim', waveTime * 4.2, 0, dt);
     shark.orbitAngle += dt * 0.48;
-    // Actively weaves in & out
-    const r = 11 + Math.sin(shark.orbitAngle * 2.4) * 8.5;
+    const baseR = shark.orbitRadius || 14;
+    const r = baseR - 2.5 + Math.sin(shark.orbitAngle * 2.4) * 7.5;
     const target = new THREE.Vector3(
-      Math.cos(shark.orbitAngle) * r,
-      -7.4 + Math.sin(shark.orbitAngle * 1.9) * 2.3,
-      -6 + Math.sin(shark.orbitAngle) * r
+      boatNav.pos.x + Math.cos(shark.orbitAngle) * r,
+      -7.0 + Math.sin(shark.orbitAngle * 1.9) * 2.3,
+      boatNav.pos.z - 6 + Math.sin(shark.orbitAngle) * r
     );
     const dir = target.sub(shark.pos).normalize();
     shark.vel.lerp(dir.multiplyScalar(8.5), 2.8 * dt);
@@ -2456,48 +4225,108 @@ function updateShark(dt) {
     shark.mesh.lookAt(shark.pos.clone().add(shark.vel));
 
     if (DEV_CONFIG.sharkAttackEnabled && shark.stateTimer <= 0 && state.phase === 'playing') {
-      shark.state = 'taunt';
+      shark.state = 'enraged';
       shark.stateTimer = DEV_CONFIG.sharkTauntDuration;
       sound.playSharkTaunt(shark.pos);
-      showToast('⚠️ 大白鯊跳出水面挑釁你！快炸牠！', 3.2);
-      // Spawn dramatic breach splash ring at shark position
-      const breachRing = new THREE.Mesh(
-        new THREE.RingGeometry(0.8, 2.2, 24),
-        new THREE.MeshBasicMaterial({ color: 0xe6faff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
-      );
-      breachRing.rotation.x = -Math.PI / 2;
-      breachRing.position.set(shark.pos.x, SEA_Y + 0.16, shark.pos.z);
-      scene.add(breachRing);
-      shockRings.push({ mesh: breachRing, life: 1.5, maxLife: 1.5, expand: 4.5 });
+      showToast(`⚠️ 大白鯊主動暴怒環繞船隻 ${Math.round(shark.stateTimer)} 秒！快炸牠！`, 3.4);
+      spawnWaterRipple(shark.pos.x, shark.pos.z, 0.8, 5.0, 1.4, 0.85);
       sound.playSplash(0.95,shark.pos);
     }
-  } else if (shark.state === 'taunt') {
+  } else if (shark.state === 'enraged') {
+    // Hurt shark surrounds the ship for 25 seconds with dorsal fin cutting the surface!
     shark.stateTimer -= dt;
-    // Leaps dramatically out of the water and circles close
-    const a = shark.stateTimer * 0.9;
-    const dist = 10.5;
-    const target = new THREE.Vector3(
-      Math.sin(a) * dist,
-      Math.sin(shark.stateTimer * 2.8) * 3.8 + 0.5,
-      -dist * Math.cos(a)
-    );
-    shark.pos.lerp(target, 3.0 * dt);
-    shark.mesh.position.copy(shark.pos);
-    shark.mesh.lookAt(player.pos);
-    shark.mesh.rotation.z += Math.sin(waveTime * 10) * 0.14;
+    poseSwimmer(shark.mesh, 'swim', waveTime * 8.4, 0, dt);
 
-    if (shark.stateTimer <= 0 && state.phase === 'playing') {
-      shark.state = 'lunge';
-      sound.playSharkBite();
+    // Check if player threw a Float Balloon / Disguise / Bait bomb to lure or feed the enraged shark!
+    let lureBomb = null;
+    if (!shark.swallowedBomb) {
+      for (const b of activeBombs) {
+        if (b.state !== 'water' || b.isSubmunition) continue;
+        if (b.mod === 'float' || b.mod === 'disguise') {
+          if (shark.pos.distanceTo(b.pos) < 17.5) {
+            lureBomb = b;
+            break;
+          }
+        }
+      }
     }
-  } else if (shark.state === 'lunge') {
-    const dir = player.pos.clone().sub(shark.pos).normalize();
-    shark.pos.addScaledVector(dir, 26 * dt);
+
+    if (lureBomb) {
+      const toB = lureBomb.pos.clone().sub(shark.pos);
+      const d = toB.length();
+      if (d < 2.8 && lureBomb.lit && (lureBomb.mod === 'float' || lureBomb.mod === 'disguise')) {
+        shark.swallowedBomb = {
+          packs: lureBomb.packs,
+          mod: lureBomb.mod,
+          fuseLeft: lureBomb.fuseLeft,
+          fuseTotal: Math.max(0.4, lureBomb.fuseLeft),
+          lastTick: Math.ceil(lureBomb.fuseLeft),
+        };
+        if (state.trackingBomb === lureBomb) state.trackingBomb = shark;
+        if (lureBomb.mesh.parent) lureBomb.mesh.parent.remove(lureBomb.mesh);
+        const idx = activeBombs.indexOf(lureBomb);
+        if (idx !== -1) activeBombs.splice(idx, 1);
+        sound.playSharkBite();
+        spawnWaterRipple(shark.pos.x, shark.pos.z, 0.7, 5.2, 1.2, 0.85);
+        showToast('🦈🍖 暴怒大白鯊一口咬吞了你的偽裝／氣球炸彈！', 3.4);
+      } else {
+        toB.normalize();
+        shark.vel.lerp(toB.multiplyScalar(13.0), Math.min(1, 5.0 * dt));
+        shark.pos.addScaledVector(shark.vel, dt);
+      }
+    } else {
+      const totalDur = Math.max(5, DEV_CONFIG.sharkTauntDuration);
+      const urgency = 1 - THREE.MathUtils.clamp(shark.stateTimer / totalDur, 0, 1);
+      const orbitR = THREE.MathUtils.lerp(11.2, 6.8, urgency);
+      shark.orbitAngle += dt * (1.05 + urgency * 0.45);
+      const target = new THREE.Vector3(
+        boatNav.pos.x + Math.cos(shark.orbitAngle) * orbitR,
+        -0.62 + Math.sin(waveTime * 5.2) * 0.32,
+        boatNav.pos.z + Math.sin(shark.orbitAngle) * (orbitR + 1.2)
+      );
+      const toTarget = target.sub(shark.pos);
+      shark.vel.lerp(toTarget.multiplyScalar(3.4).addScaledVector(boatNav.vel, 0.85), Math.min(1, 4.5 * dt));
+      shark.pos.addScaledVector(shark.vel, dt);
+    }
+
     shark.mesh.position.copy(shark.pos);
-    shark.mesh.lookAt(player.pos);
-    if (shark.pos.distanceTo(player.pos) < 2.2) {
-      spawnPlayerRagdoll(player.pos.clone(), new THREE.Vector3(0, 18, 8));
-      triggerEnding('《鯊魚外送員》', '大白鯊沒被一發炸死，直接衝上船把你一口吞了！', '慘遭吞食');
+    _fishTmpLook.set(shark.pos.x + shark.vel.x, shark.pos.y + shark.vel.y, shark.pos.z + shark.vel.z);
+    shark.mesh.lookAt(_fishTmpLook);
+
+    shark.wakeTimer -= dt;
+    if (shark.wakeTimer <= 0) {
+      shark.wakeTimer = 0.26;
+      spawnWaterRipple(shark.pos.x, shark.pos.z, 0.42, 3.2, 0.9, 0.58);
+    }
+
+    if (shark.stateTimer <= 0 && state.phase === 'playing' && state.boatAlive) {
+      shark.state = 'ram';
+      sound.playSharkBite();
+      showToast('🦈⚠️ 環繞時間到！大白鯊正在全速衝撞船身！', 3.0);
+    }
+  } else if (shark.state === 'ram') {
+    poseSwimmer(shark.mesh, 'swim', waveTime * 12.0, 0, dt);
+    const shipTarget = new THREE.Vector3(boatNav.pos.x, -0.35, boatNav.pos.z);
+    const toShip = shipTarget.sub(shark.pos);
+    const hDist = Math.hypot(shark.pos.x - boatNav.pos.x, shark.pos.z - boatNav.pos.z);
+    toShip.normalize();
+    shark.vel.copy(toShip).multiplyScalar(25.0);
+    shark.pos.addScaledVector(shark.vel, dt);
+    shark.mesh.position.copy(shark.pos);
+    shark.mesh.lookAt(boatNav.pos.x, 0.2, boatNav.pos.z);
+
+    if (hDist < 4.1 && state.phase === 'playing') {
+      bursts.push(burst(scene, new THREE.Vector3(shark.pos.x, SEA_Y, shark.pos.z), 3, true));
+      sound.playSplash(1.0, shark.pos);
+      damageBoat(1, shark.pos.clone(), 'shark');
+      if (state.boatAlive) {
+        // Rebound outward & circle for 12s before next ram!
+        const outAngle = Math.atan2(shark.pos.z - boatNav.pos.z, shark.pos.x - boatNav.pos.x);
+        shark.pos.set(boatNav.pos.x + Math.cos(outAngle) * 7.8, -1.2, boatNav.pos.z + Math.sin(outAngle) * 8.5);
+        shark.orbitAngle = outAngle;
+        shark.state = 'enraged';
+        shark.stateTimer = Math.min(12.0, DEV_CONFIG.sharkTauntDuration);
+      }
     }
   }
 }
@@ -2631,6 +4460,26 @@ function updateFuseVisuals(bombMesh, fuseLeft, fuseTotal, isUnderwater = false) 
   }
 }
 
+function triggerSonicPulse(origin) {
+  if (sound.ctx) {
+    sound.note(sound.ctx.currentTime, 980, 1620, 0.28, 0.14, sound.spatial(origin));
+  }
+  const sRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.4, 0.85, 32),
+    new THREE.MeshBasicMaterial({ color: 0x52f7ff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+  );
+  sRing.rotation.x = -Math.PI / 2;
+  sRing.position.set(origin.x, Math.min(SEA_Y + 0.08, origin.y + 0.1), origin.z);
+  scene.add(sRing);
+  shockRings.push({ mesh: sRing, life: 1.1, maxLife: 1.1, expand: 14, baseOpacity: 0.85 });
+  for (const f of fishes) {
+    if (!f.alive || f.ragdoll) continue;
+    if (Math.hypot(f.pos.x - origin.x, f.pos.z - origin.z) < 24) {
+      f.sonicLiftTimer = Math.max(f.sonicLiftTimer || 0, 6.5);
+    }
+  }
+}
+
 function updateBombs(dt) {
   fuseLight.intensity=0;
   driftSmoke(dt);
@@ -2646,13 +4495,14 @@ function updateBombs(dt) {
       updateFuseVisuals(handBombMesh, state.heldBomb.fuseLeft, state.heldBomb.fuseTotal, false);
     }
     if (state.heldBomb.fuseLeft <= 0) {
-      const p = player.pos.clone();
+      const p = getPlayerWorldPos();
       const packs = state.heldBomb.packs;
+      const mod = state.heldBomb.mod;
       state.heldBomb = null;
       state.charging = false;
       state.chargeTime = 0;
       updateHandBombMesh();
-      triggerExplosion(p, packs, true);
+      triggerExplosion(p, packs, true, { mod });
     }
   }
 
@@ -2670,7 +4520,7 @@ function updateBombs(dt) {
     }
 
     if (b.state === 'air') {
-      b.vel.y -= 18 * dt;
+      b.vel.y -= (b.mod === 'sinker' ? 23 : b.mod === 'float' ? 14.5 : 18) * dt;
       b.pos.addScaledVector(b.vel, dt);
       b.mesh.rotation.x += b.angVel.x * dt;
       b.mesh.rotation.y += b.angVel.y * dt;
@@ -2678,11 +4528,27 @@ function updateBombs(dt) {
         b.state = 'water';
         sound.playSplash(Math.min(1, 0.3 + b.packs * 0.1),b.pos);
         bursts.push(burst(scene,b.pos,b.packs,true));
-        spookFishNear(b.pos, 13 + b.packs * 1.4, 2.2);
+        // Disguise bombs DO NOT spook fish on splashdown!
+        if (b.mod !== 'disguise' && !b.isSubmunition) {
+          spookFishNear(b.pos, 13 + b.packs * 1.4, 2.2);
+          if (currentStage.fearEnabled && DEV_CONFIG.globalFearMult > 0) {
+            state.globalFear = Math.min(1.0, state.globalFear + 0.08 * DEV_CONFIG.globalFearMult);
+          }
+        }
+        if (b.mod === 'sonic') {
+          triggerSonicPulse(b.pos);
+          b.sonicTimer = 1.05;
+        }
         // Visible entry splash ring so players see exact splashdown spot!
         const entryRing = new THREE.Mesh(
           new THREE.RingGeometry(0.28, 0.65, 18),
-          new THREE.MeshBasicMaterial({ color: 0xe6fbff, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+          new THREE.MeshBasicMaterial({
+            color: 0xe6fbff,
+            transparent: true,
+            opacity: 0.85,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
         );
         entryRing.rotation.x = -Math.PI / 2;
         entryRing.position.set(b.pos.x, SEA_Y + 0.14, b.pos.z);
@@ -2690,14 +4556,30 @@ function updateBombs(dt) {
         shockRings.push({ mesh: entryRing, life: 1.0, maxLife: 1.0, expand: 2.2 + b.packs * 0.35 });
       }
     } else if (b.state === 'water') {
-      // Heavier bombs sink much faster!
-      const sinkRate = b.packs === 0 ? 0.35 : DEV_CONFIG.sinkBaseRate + b.packs * DEV_CONFIG.sinkPerPack;
       const drag=Math.pow(.94,60*dt);
       b.vel.x *= drag;
       b.vel.z *= drag;
-      b.vel.y = THREE.MathUtils.lerp(b.vel.y, -sinkRate, 4.0 * dt);
+      if (b.mod === 'float') {
+        // Float Balloon attachment keeps the bomb bobbing right near the sea surface!
+        const bobTarget = SEA_Y - 0.34 + Math.sin(waveTime * 3.1 + i) * 0.12;
+        b.vel.y = (bobTarget - b.pos.y) * 5.0;
+        b.mesh.rotation.x = THREE.MathUtils.lerp(b.mesh.rotation.x, 0, Math.min(1, 4 * dt));
+        b.mesh.rotation.z = THREE.MathUtils.lerp(b.mesh.rotation.z, Math.sin(waveTime * 2.4) * 0.15, Math.min(1, 4 * dt));
+      } else {
+        const baseSink = b.packs === 0 ? 0.35 : DEV_CONFIG.sinkBaseRate + b.packs * DEV_CONFIG.sinkPerPack;
+        const sinkRate = b.mod === 'sinker' ? baseSink * 2.65 + 1.85 : baseSink;
+        b.vel.y = THREE.MathUtils.lerp(b.vel.y, -sinkRate, (b.mod === 'sinker' ? 7.5 : 4.0) * dt);
+      }
       b.pos.addScaledVector(b.vel, dt);
       if (b.pos.y < SEABED_Y + 0.3) b.pos.y = SEABED_Y + 0.3;
+
+      if (b.mod === 'sonic') {
+        b.sonicTimer = (b.sonicTimer || 0) - dt;
+        if (b.sonicTimer <= 0) {
+          b.sonicTimer = 1.15;
+          triggerSonicPulse(b.pos);
+        }
+      }
 
       // Underwater burning fuse bubble trail + pulsing danger glow!
       if (b.lit) {
@@ -2748,7 +4630,7 @@ function updateBombs(dt) {
       }
       if (b.mesh.parent) b.mesh.parent.remove(b.mesh);
       activeBombs.splice(i, 1);
-      triggerExplosion(blastPos, b.packs, false);
+      triggerExplosion(blastPos, b.packs, false, { mod: b.mod, isSubmunition: b.isSubmunition });
     }
   }
 }
@@ -2888,7 +4770,7 @@ function updatePlayer(simDt, realDt) {
 
     }
     const targetDist = state.trackingBomb
-      ? (state.trackingBomb.state === 'water' ? 7.2 : 5.4)
+      ? (state.trackingBomb.swallowedBomb ? 11.5 : state.trackingBomb.state === 'water' ? 7.2 : 5.4)
       : state.trackDist;
     const dist = THREE.MathUtils.lerp(state.trackDist, targetDist, Math.min(1, realDt * 4.0));
     state.trackDist = state.trackingBomb ? dist : targetDist;
@@ -2925,13 +4807,15 @@ function updatePlayer(simDt, realDt) {
   }
 
   if (state.mode === 'periscope') {
-    // Inverted periscope camera below the boat — W/S moves camera UP/DOWN!
+    // Inverted periscope camera below the moving boat — W/S moves camera UP/DOWN!
     if (!state.devOpen) {
       if (keys['KeyW']) player.periY += DEV_CONFIG.periscopeMoveSpeed * realDt;
       if (keys['KeyS']) player.periY -= DEV_CONFIG.periscopeMoveSpeed * realDt;
-      player.periY = THREE.MathUtils.clamp(player.periY, DEV_CONFIG.periscopeMinY, DEV_CONFIG.periscopeMaxY);
+      const minPeri = Math.min(DEV_CONFIG.periscopeMinY, SEABED_Y + 1.5);
+      player.periY = THREE.MathUtils.clamp(player.periY, minPeri, DEV_CONFIG.periscopeMaxY);
     }
-    camera.position.set(2.25, player.periY, -1.8);
+    const periWorld = boatLocalToWorld(new THREE.Vector3(2.25, 0, -1.8));
+    camera.position.set(periWorld.x, player.periY, periWorld.z);
     camera.rotation.set(0,0,0,'YXZ');
     camera.rotation.y = player.periYaw;
     camera.rotation.x = player.periPitch;
@@ -2941,21 +4825,42 @@ function updatePlayer(simDt, realDt) {
     return;
   }
 
-  if (state.mode === 'workbench') {
-    // Close-up camera aimed at the tabletop (player.pos stays strictly untouched!)
-    camera.position.lerp(new THREE.Vector3(-0.35, DECK_Y + 1.85, -0.45), realDt * 8);
-    camera.lookAt(new THREE.Vector3(-1.55, DECK_Y + 1.0, -0.6));
-    const idx = THREE.MathUtils.clamp(state.wbFuseIdx, 0, DEV_CONFIG.fuseOptions.length - 1);
-    wbFuseEl.textContent = `${DEV_CONFIG.fuseOptions[idx]} 秒`;
-    wbPacksEl.textContent = `${Math.min(state.wbPacks, state.packsLeft)} 包`;
+  if (state.mode === 'helm') {
+    // Bow Helm camera locked smoothly to the moving boat's bow station; mouse still looks around!
+    const helmEye = boatLocalToWorld(new THREE.Vector3(-0.08, DECK_Y + EYE_HEIGHT + 0.05, -2.55));
+    camera.position.lerp(helmEye, Math.min(1, realDt * 12));
+    camera.rotation.set(0, 0, 0, 'YXZ');
+    camera.rotation.y = player.yaw;
+    camera.rotation.x = player.pitch;
     return;
   }
 
-  // Normal deck movement (slowed in slow-mo, camera stays full speed!)
+  if (state.mode === 'workbench') {
+    // Close-up camera locked onto the moving workbench tabletop!
+    const wbCamTarget = boatLocalToWorld(new THREE.Vector3(-0.35, DECK_Y + 1.85, -0.45));
+    const wbLookTarget = boatLocalToWorld(new THREE.Vector3(-1.55, DECK_Y + 1.0, -0.6));
+    camera.position.lerp(wbCamTarget, Math.min(1, realDt * 10));
+    camera.lookAt(wbLookTarget);
+    const idx = THREE.MathUtils.clamp(state.wbFuseIdx, 0, DEV_CONFIG.fuseOptions.length - 1);
+    wbFuseEl.textContent = `${DEV_CONFIG.fuseOptions[idx]} 秒`;
+    wbPacksEl.textContent = `${Math.min(state.wbPacks, state.packsLeft)} 包`;
+    const modItem = getSelectedWbMod();
+    if (modItem.id !== 'none') {
+      const rem = Math.max(0, (state.modStock[modItem.id] || 0) - (state.fusesLeft > 0 ? 1 : 0));
+      wbModEl.textContent = `${modItem.icon} ${modItem.shortName}（餘 ${rem}）`;
+    } else {
+      wbModEl.textContent = `${modItem.icon} ${modItem.shortName}`;
+    }
+    wbModDescEl.textContent = modItem.wbHint || '';
+    return;
+  }
+
+  // Normal deck movement in boat-local space (slowed in slow-mo, camera stays full speed!)
   const moveSpeed = DEV_CONFIG.moveSpeed * (state.slowmoTimer > 0 ? 0.32 : 1.0);
   if (!state.inWater && !state.devOpen) {
-    const forward = new THREE.Vector3(-Math.sin(player.yaw), 0, -Math.cos(player.yaw));
-    const right = new THREE.Vector3(Math.cos(player.yaw), 0, -Math.sin(player.yaw));
+    const localYaw = state.boatAlive ? player.yaw - boatNav.yaw : player.yaw;
+    const forward = new THREE.Vector3(-Math.sin(localYaw), 0, -Math.cos(localYaw));
+    const right = new THREE.Vector3(Math.cos(localYaw), 0, -Math.sin(localYaw));
     const move = new THREE.Vector3();
     if (keys['KeyW']) move.add(forward);
     if (keys['KeyS']) move.sub(forward);
@@ -2984,6 +4889,10 @@ function updatePlayer(simDt, realDt) {
     } else if (!overBoat) {
       player.onGround = false;
       if (player.pos.y < SEA_Y - 0.5) {
+        // Convert boat-local pos to world pos the moment the player plunges into the sea!
+        if (state.boatAlive) {
+          boatLocalToWorld(player.pos, player.pos);
+        }
         state.inWater = true;
         sound.playSplash(0.8);
         drowningOverlay.classList.add('active');
@@ -3006,8 +4915,8 @@ function updatePlayer(simDt, realDt) {
   const sy = (Math.random() - 0.5) * state.shakeAmt;
   state.shakeAmt = Math.max(0, state.shakeAmt - realDt * 2.1);
 
-  const boatOffsetY = !state.inWater && state.boatAlive && player.onGround ? boatGroup.position.y : 0;
-  camera.position.set(player.pos.x + sx, player.pos.y + boatOffsetY + EYE_HEIGHT + sy, player.pos.z);
+  const eyeWorld = getPlayerEyeWorldPos();
+  camera.position.set(eyeWorld.x + sx, eyeWorld.y + sy, eyeWorld.z);
   camera.rotation.set(0,0,0,'YXZ');
   camera.rotation.y = player.yaw;
   camera.rotation.x = player.pitch;
@@ -3021,11 +4930,15 @@ function updatePlayer(simDt, realDt) {
     camera.updateProjectionMatrix();
   }
 
-  // Only the charge progress moves the held bomb.
+  // Only the charge progress moves the held bomb or bucket.
   if (handBombMesh) {
     const pRatio = state.charging ? state.chargeTime / DEV_CONFIG.maxChargeTime : 0;
     handBombMesh.position.set(0.36, -0.34 - pRatio * 0.05, -0.68 + pRatio * 0.14);
     handBombMesh.rotation.set(0.12 - pRatio * 0.28, -0.35, 0.08);
+  } else if (handBucketMesh) {
+    const pRatio = state.charging ? state.chargeTime / DEV_CONFIG.maxChargeTime : 0;
+    handBucketMesh.position.set(0.38, -0.44 - pRatio * 0.06, -0.72 + pRatio * 0.16);
+    handBucketMesh.rotation.set(0.14 - pRatio * 0.34, -0.25, 0.08);
   }
 
   updateAimPreview();
@@ -3049,6 +4962,11 @@ function updateHUD() {
     _hudCache.packs = packsStr;
     hudPacks.textContent = packsStr;
   }
+  const bucketsStr = `${state.baitBucketsLeft} 桶`;
+  if (_hudCache.buckets !== bucketsStr) {
+    _hudCache.buckets = bucketsStr;
+    hudBuckets.textContent = bucketsStr;
+  }
   let tableCount = 0;
   for (let i = 0; i < activeBombs.length; i++) {
     if (activeBombs[i].state === 'table') tableCount++;
@@ -3058,18 +4976,53 @@ function updateHUD() {
     hudTable.textContent = String(tableCount);
   }
 
+  // Ship Hull HP indicator
+  const hearts = '♥'.repeat(Math.max(0, state.shipHp)) + '♡'.repeat(Math.max(0, state.shipMaxHp - state.shipHp));
+  const shipStr = state.boatAlive ? `${hearts} ${state.shipHp}/${state.shipMaxHp}` : '已解體 0/' + state.shipMaxHp;
+  const shipCls = !state.boatAlive || state.shipHp <= 1 ? 'stat-val ship-crit' : state.shipHp < state.shipMaxHp ? 'stat-val ship-warn' : 'stat-val ship-ok';
+  if (_hudCache.shipStr !== shipStr) {
+    _hudCache.shipStr = shipStr;
+    hudShip.textContent = shipStr;
+  }
+  if (_hudCache.shipCls !== shipCls) {
+    _hudCache.shipCls = shipCls;
+    hudShip.className = shipCls;
+  }
+
+  // Boat Engine Throttle & Speed indicator (alerts player if unmanned ship is still moving!)
+  const gearInfo = THROTTLE_GEARS[String(boatNav.throttle)] || THROTTLE_GEARS['0'];
+  const unmannedWarn = boatNav.throttle !== 0 && state.mode !== 'helm' ? '⚠️ ' : '';
+  const thrStr = `${unmannedWarn}${gearInfo.label} · ${boatNav.speed.toFixed(1)}m/s`;
+  const thrCls = boatNav.throttle < 0
+    ? 'stat-val throttle-rev'
+    : boatNav.throttle >= 2
+      ? 'stat-val throttle-fast'
+      : boatNav.throttle === 1
+        ? 'stat-val throttle-fwd'
+        : 'stat-val throttle-stop';
+  if (_hudCache.thrStr !== thrStr) {
+    _hudCache.thrStr = thrStr;
+    hudThrottle.textContent = thrStr;
+  }
+  if (_hudCache.thrCls !== thrCls) {
+    _hudCache.thrCls = thrCls;
+    hudThrottle.className = thrCls;
+  }
+
+  // Shark HP & Enraged Surround indicator
   let sharkText, sharkCls, showSharkAlert, sharkTimerStr = '';
+  const hpPct = Math.max(0, Math.ceil((shark.hp / Math.max(1, shark.maxHp)) * 100));
   if (!shark.alive) {
     sharkText = '已炸飛！';
     sharkCls = 'stat-val shark-dead';
     showSharkAlert = false;
-  } else if (shark.state === 'taunt') {
-    sharkText = '挑釁中';
-    sharkCls = 'stat-val shark-alive';
+  } else if (shark.state === 'enraged' || shark.state === 'ram') {
+    sharkText = `${shark.hp}/${shark.maxHp} HP 暴怒`;
+    sharkCls = 'stat-val shark-enraged';
     showSharkAlert = true;
-    sharkTimerStr = Math.max(0, shark.stateTimer).toFixed(1);
+    sharkTimerStr = shark.state === 'ram' ? '撞船中！' : `${Math.max(0, shark.stateTimer).toFixed(1)}`;
   } else {
-    sharkText = DEV_CONFIG.sharkAttackEnabled ? '巡邏中' : '巡邏中（和平）';
+    sharkText = `${hpPct}% 巡邏中`;
     sharkCls = 'stat-val shark-alive';
     showSharkAlert = false;
   }
@@ -3090,20 +5043,75 @@ function updateHUD() {
     sharkCountdownEl.textContent = sharkTimerStr;
   }
 
-  // Held bomb panel
-  const hasHeld = !!state.heldBomb;
+  // Stage 2+ Global Fear HUD indicator
+  const showFear = Boolean(currentStage.fearEnabled) && DEV_CONFIG.globalFearMult > 0;
+  if (_hudCache.showFear !== showFear) {
+    _hudCache.showFear = showFear;
+    hudFearRow.classList.toggle('hidden', !showFear);
+  }
+  if (showFear) {
+    const fPct = Math.round(state.globalFear * 100);
+    const fLabel = fPct >= 65 ? `恐慌躲彈 ${fPct}%` : fPct >= 35 ? `警戒閃避 ${fPct}%` : `機警 ${fPct}%`;
+    const fCls = fPct >= 65 ? 'stat-val fear-panic' : fPct >= 35 ? 'stat-val fear-alert' : 'stat-val fear-calm';
+    if (_hudCache.fLabel !== fLabel) {
+      _hudCache.fLabel = fLabel;
+      hudFear.textContent = fLabel;
+    }
+    if (_hudCache.fCls !== fCls) {
+      _hudCache.fCls = fCls;
+      hudFear.className = fCls;
+    }
+  }
+
+  // Stage 2 Boss & Idol HUD rows
+  const hasAnglers = anglers.length > 0;
+  if (_hudCache.hasAnglers !== hasAnglers) {
+    _hudCache.hasAnglers = hasAnglers;
+    hudAnglerRow.classList.toggle('hidden', !hasAnglers);
+  }
+  if (hasAnglers) {
+    const aliveAnglers = anglers.filter((a) => a.alive).length;
+    const angStr = aliveAnglers > 0 ? `${aliveAnglers} 隻潛伏深溝` : '全數炸翻 ✓';
+    if (_hudCache.angStr !== angStr) {
+      _hudCache.angStr = angStr;
+      hudAngler.textContent = angStr;
+    }
+  }
+  const hasIdol = Boolean(ancientIdol);
+  if (_hudCache.hasIdol !== hasIdol) {
+    _hudCache.hasIdol = hasIdol;
+    hudIdolRow.classList.toggle('hidden', !hasIdol);
+  }
+  if (hasIdol) {
+    const idolPct = Math.ceil((ancientIdol.hp / ancientIdol.maxHp) * 100);
+    const idolStr = ancientIdol.destroyed ? '已甦醒炸裂 ✓' : `${idolPct}% 沉睡海底`;
+    if (_hudCache.idolStr !== idolStr) {
+      _hudCache.idolStr = idolStr;
+      hudIdol.textContent = idolStr;
+    }
+  }
+
+  // Held bomb or lure bucket panel
+  const hasHeld = Boolean(state.heldBomb || state.heldBucket);
   if (_hudCache.hasHeld !== hasHeld) {
     _hudCache.hasHeld = hasHeld;
     heldPanel.classList.toggle('hidden', !hasHeld);
   }
   if (hasHeld) {
-    const hInfo = `手持：${state.heldBomb.packs} 包 · ${state.heldBomb.fuseTotal}s 引信`;
+    let hInfo, fTxt, fCls;
+    if (state.heldBucket && !state.heldBomb) {
+      hInfo = '手持：🪣 臭魚誘餌桶';
+      fTxt = '長按左鍵蓄力丟入海聚魚 · G 放回箱子';
+      fCls = '';
+    } else {
+      hInfo = `手持：${state.heldBomb.packs} 包 · ${state.heldBomb.fuseTotal}s 引信${getModLabel(state.heldBomb.mod)}`;
+      fTxt = state.heldBomb.lit ? '🔥 盯緊引信繩，放開左鍵投擲！' : 'E 點火 · G 放下';
+      fCls = state.heldBomb.lit ? 'burning' : '';
+    }
     if (_hudCache.hInfo !== hInfo) {
       _hudCache.hInfo = hInfo;
       heldInfo.textContent = hInfo;
     }
-    const fTxt = state.heldBomb.lit ? '🔥 盯緊引信繩，放開左鍵投擲！' : 'E 點火 · G 放下';
-    const fCls = state.heldBomb.lit ? 'burning' : '';
     if (_hudCache.fTxt !== fTxt) {
       _hudCache.fTxt = fTxt;
       fuseStatus.textContent = fTxt;
@@ -3126,8 +5134,16 @@ function updateHUD() {
     }
   }
 
-  // Show return-to-wheel notice once all fuses are spent and no bombs remain active
-  const outOfFuses = state.phase === 'playing' && state.fusesLeft <= 0 && !state.heldBomb && activeBombs.length === 0;
+  // Show return-to-wheel notice once all fuses are spent and no bombs/swallowed bombs remain active
+  const anySwallowed = Boolean(shark.swallowedBomb) || anglers.some((a) => Boolean(a.swallowedBomb));
+  const anyIgnitedBarrel = gasBarrels.some((g) => g.ignited && !g.exploded);
+  const outOfFuses =
+    state.phase === 'playing' &&
+    state.fusesLeft <= 0 &&
+    !state.heldBomb &&
+    activeBombs.length === 0 &&
+    !anySwallowed &&
+    !anyIgnitedBarrel;
   if (_hudCache.outOfFuses !== outOfFuses) {
     _hudCache.outOfFuses = outOfFuses;
     returnNoticeEl.classList.toggle('hidden', !outOfFuses);
@@ -3190,18 +5206,26 @@ function animate(now) {
   updateWater(simDt);
   updateBoatPhysics(simDt);
   updateFish(simDt);
+  updateAnglers(simDt);
+  updateStageSetpieces(simDt);
   updateShark(simDt);
-  if (state.phase === 'playing') updateBombs(simDt);
+  if (state.phase === 'playing') {
+    updateBaitBuckets(simDt);
+    updateBombs(simDt);
+  }
   updateEffects(simDt);
   updatePlayer(simDt, realDt);
   camera.updateMatrixWorld();
   const submerged=camera.position.y<-.18;
-  scene.fog.density=submerged ? 0.036:.013;
-  scene.fog.color.setHex(submerged?0x0c6f8a:0x8bd8f5);
+  scene.fog.density=submerged ? 0.033:.012;
+  scene.fog.color.setHex(submerged ? (currentStage.underFogColor ?? 0x0c6f8a) : (currentStage.fogColor ?? 0x8bd8f5));
   const burning=state.heldBomb?.lit ? state.heldBomb : activeBombs.find(b=>b.lit);
   const lit=state.phase==='playing' ? burning : null;
   sound.updateMix(camera,lit,state.slowmoTimer>0,submerged);
-  if(lit && lit.state!=='water')sound.fuse(true,lit.fuseLeft<1.25,lit.pos);
+  if(lit && lit.state!=='water'){
+    const litPos = lit === state.heldBomb ? camera.position : (lit.mesh ? lit.mesh.getWorldPosition(new THREE.Vector3()) : lit.pos);
+    sound.fuse(true,lit.fuseLeft<1.25,litPos);
+  }
   updateHUD();
 
   lens.render(scene,camera,realDt);
@@ -3248,6 +5272,23 @@ window.addEventListener('keydown', (e) => {
     return;
   }
 
+  if (state.mode === 'helm') {
+    if (e.code === 'KeyF' || e.code === 'Escape' || e.code === 'KeyQ' || e.code === 'Space') {
+      e.preventDefault();
+      exitHelm(true);
+      return;
+    }
+    if (!e.repeat && (e.code === 'KeyW' || e.code === 'ArrowUp')) {
+      setBoatThrottle(boatNav.throttle + 1, true);
+      return;
+    }
+    if (!e.repeat && (e.code === 'KeyS' || e.code === 'ArrowDown')) {
+      setBoatThrottle(boatNav.throttle - 1, true);
+      return;
+    }
+    return;
+  }
+
   if (e.code === 'KeyF') {
     if (state.trackingBomb || state.trackBlastPos) stopBombTracking();
     handleInteract();
@@ -3273,6 +5314,16 @@ window.addEventListener('keydown', (e) => {
     } else if (e.code === 'ArrowDown' || e.code === 'KeyS') {
       state.wbPacks = Math.max(0, state.wbPacks - 1);
       sound.playClick(400);
+      refreshWorkbenchSupplies();
+    } else if (e.code === 'KeyZ') {
+      const mods = getAvailableMods(progress, state.modStock);
+      state.wbModIdx = (state.wbModIdx + mods.length - 1) % mods.length;
+      sound.playClick(500);
+      refreshWorkbenchSupplies();
+    } else if (e.code === 'KeyC') {
+      const mods = getAvailableMods(progress, state.modStock);
+      state.wbModIdx = (state.wbModIdx + 1) % mods.length;
+      sound.playClick(580);
       refreshWorkbenchSupplies();
     }
   }
@@ -3300,7 +5351,7 @@ window.addEventListener('mousemove', (e) => {
   if (state.mode === 'periscope') {
     player.periYaw -= e.movementX * sens;
     player.periPitch = THREE.MathUtils.clamp(player.periPitch - e.movementY * sens, -1.45, -0.05);
-  } else if (state.mode === 'deck') {
+  } else if (state.mode === 'deck' || state.mode === 'helm') {
     player.yaw -= e.movementX * sens;
     player.pitch = THREE.MathUtils.clamp(player.pitch - e.movementY * sens, -1.35, 1.15);
   }
@@ -3308,8 +5359,8 @@ window.addEventListener('mousemove', (e) => {
 
 window.addEventListener('mousedown', (e) => {
   if (state.phase !== 'playing') return;
-  // Do not hijack clicks on UI overlays (workbench buttons, dev console, toggle button)
-  if (state.devOpen || e.target.closest('#workbench-ui, #dev-console, #dev-toggle-btn')) return;
+  // Do not hijack clicks on UI overlays (workbench buttons, helm HUD, dev console, toggle button)
+  if (state.devOpen || e.target.closest('#workbench-ui, #helm-hud, #dev-console, #dev-toggle-btn')) return;
 
   sound.unlock();
   if (state.mode === 'workbench') {
@@ -3321,7 +5372,7 @@ window.addEventListener('mousedown', (e) => {
     safeLockPointer();
   }
 
-  if (state.mode === 'deck' && state.heldBomb) {
+  if (state.mode === 'deck' && (state.heldBomb || state.heldBucket)) {
     if (e.button === 0) {
       state.charging = true;
       state.chargeTime = 0;
@@ -3330,14 +5381,15 @@ window.addEventListener('mousedown', (e) => {
       state.charging = false;
       state.chargeTime = 0;
       sound.playClick(300);
-      showToast('已取消蓄力！（但引信還在繼續燒…）', 1.8);
+      showToast(state.heldBucket ? '已取消投擲誘餌桶' : '已取消蓄力！（但引信還在繼續燒…）', 1.8);
     }
   }
 });
 
 window.addEventListener('mouseup', (e) => {
-  if (e.button === 0 && state.charging && state.mode === 'deck' && state.heldBomb) {
-    throwHeldBomb();
+  if (e.button === 0 && state.charging && state.mode === 'deck') {
+    if (state.heldBomb) throwHeldBomb();
+    else if (state.heldBucket) throwHeldBucket();
   }
 });
 
@@ -3362,6 +5414,40 @@ startBtn.addEventListener('click', () => {
 stageGrid.addEventListener('click', e => {
   const card = e.target.closest('[data-stage]');
   if (card) beginStage(stages.find(stage => stage.id === card.dataset.stage));
+});
+shopGrid.addEventListener('click', (e) => {
+  const buyBtn = e.target.closest('[data-buy]');
+  if (buyBtn) {
+    sound.unlock();
+    const res = buyShopItem(progress, buyBtn.dataset.buy);
+    if (res.ok) {
+      saveProgress(campaignStorage, progress);
+      sound.playPickup();
+      showPort('shop');
+    } else {
+      sound.playClick(260);
+    }
+    return;
+  }
+  const refundBtn = e.target.closest('[data-refund]');
+  if (refundBtn) {
+    sound.unlock();
+    const res = refundShopItem(progress, refundBtn.dataset.refund);
+    if (res.ok) {
+      saveProgress(campaignStorage, progress);
+      sound.playClick(420);
+      showPort('shop');
+    }
+  }
+});
+portRefundAllBtn.addEventListener('click', () => {
+  sound.unlock();
+  const res = refundAllShopItems(progress);
+  if (res.ok) {
+    saveProgress(campaignStorage, progress);
+    sound.playClick(380);
+    showPort('shop');
+  }
 });
 document.getElementById('port-stages-btn').addEventListener('click', () => showPort());
 document.getElementById('port-shop-btn').addEventListener('click', () => showPort('shop'));
@@ -3435,6 +5521,20 @@ wbPacksPlusBtn.addEventListener('click', () => {
   sound.playClick(640);
   refreshWorkbenchSupplies();
 });
+wbModMinusBtn.addEventListener('click', () => {
+  sound.unlock();
+  const mods = getAvailableMods(progress, state.modStock);
+  state.wbModIdx = (state.wbModIdx + mods.length - 1) % mods.length;
+  sound.playClick(500);
+  refreshWorkbenchSupplies();
+});
+wbModPlusBtn.addEventListener('click', () => {
+  sound.unlock();
+  const mods = getAvailableMods(progress, state.modStock);
+  state.wbModIdx = (state.wbModIdx + 1) % mods.length;
+  sound.playClick(580);
+  refreshWorkbenchSupplies();
+});
 wbCraftBtn.addEventListener('click', () => {
   sound.unlock();
   craftFromWorkbench();
@@ -3442,6 +5542,19 @@ wbCraftBtn.addEventListener('click', () => {
 wbExitBtn.addEventListener('click', () => {
   sound.unlock();
   exitWorkbench(true);
+});
+
+helmHud.addEventListener('mousedown', (e) => e.stopPropagation());
+for (const btn of helmGearBtns) {
+  btn.addEventListener('click', () => {
+    sound.unlock();
+    const gear = parseInt(btn.dataset.gear || '0', 10);
+    setBoatThrottle(gear, true);
+  });
+}
+helmExitBtn.addEventListener('click', () => {
+  sound.unlock();
+  exitHelm(true);
 });
 
 // ============================================================
@@ -3466,6 +5579,9 @@ function populateDevInputs() {
   document.getElementById('dev-move-speed').value = String(DEV_CONFIG.moveSpeed);
   document.getElementById('dev-peri-speed').value = String(DEV_CONFIG.periscopeMoveSpeed);
   document.getElementById('dev-shark-taunt').value = String(DEV_CONFIG.sharkTauntDuration);
+  document.getElementById('dev-ship-hp').value = String(DEV_CONFIG.shipMaxHp);
+  document.getElementById('dev-shark-hp').value = String(DEV_CONFIG.sharkBaseHp);
+  document.getElementById('dev-fear-mult').value = String(DEV_CONFIG.globalFearMult);
   document.getElementById('dev-shark-attack').checked = DEV_CONFIG.sharkAttackEnabled;
   document.getElementById('dev-auto-track').checked = DEV_CONFIG.autoTrackBomb;
 }
@@ -3494,9 +5610,14 @@ function applyDevInputs() {
   DEV_CONFIG.slowmoScale = readNum('dev-slowmo-scale', DEFAULT_DEV_CONFIG.slowmoScale, 0.05, 1);
   DEV_CONFIG.moveSpeed = readNum('dev-move-speed', DEFAULT_DEV_CONFIG.moveSpeed, 1, 25);
   DEV_CONFIG.periscopeMoveSpeed = readNum('dev-peri-speed', DEFAULT_DEV_CONFIG.periscopeMoveSpeed, 1, 25);
-  DEV_CONFIG.sharkTauntDuration = readNum('dev-shark-taunt', DEFAULT_DEV_CONFIG.sharkTauntDuration, 1, 60);
+  DEV_CONFIG.sharkTauntDuration = readNum('dev-shark-taunt', DEFAULT_DEV_CONFIG.sharkTauntDuration, 3, 120);
+  DEV_CONFIG.shipMaxHp = Math.round(readNum('dev-ship-hp', DEFAULT_DEV_CONFIG.shipMaxHp, 1, 10));
+  DEV_CONFIG.sharkBaseHp = Math.round(readNum('dev-shark-hp', DEFAULT_DEV_CONFIG.sharkBaseHp, 10, 1000));
+  DEV_CONFIG.globalFearMult = readNum('dev-fear-mult', DEFAULT_DEV_CONFIG.globalFearMult, 0, 3);
   DEV_CONFIG.sharkAttackEnabled = Boolean(document.getElementById('dev-shark-attack').checked);
   DEV_CONFIG.autoTrackBomb = Boolean(document.getElementById('dev-auto-track').checked);
+  state.shipMaxHp = DEV_CONFIG.shipMaxHp;
+  state.shipHp = Math.min(state.shipHp, state.shipMaxHp);
   state.wbFuseIdx = THREE.MathUtils.clamp(state.wbFuseIdx, 0, DEV_CONFIG.fuseOptions.length - 1);
   refreshWorkbenchSupplies();
   updateHUD();
@@ -3527,8 +5648,8 @@ function stopBombTracking() {
   state.lootTimer = 0;
   clearMovementKeys();
   if (state.phase === 'playing' && state.mode === 'deck') {
-    const boatOffsetY = !state.inWater && state.boatAlive && player.onGround ? boatGroup.position.y : 0;
-    camera.position.set(player.pos.x, player.pos.y + boatOffsetY + EYE_HEIGHT, player.pos.z);
+    const eye = getPlayerEyeWorldPos();
+    camera.position.copy(eye);
     camera.rotation.set(0,0,0,'YXZ');
     camera.rotation.y = player.yaw;
     camera.rotation.x = player.pitch;
@@ -3560,6 +5681,15 @@ devDefaultsBtn.addEventListener('click', () => {
   refreshWorkbenchSupplies();
   updateHUD();
   showToast('已還原預設數值', 1.8);
+});
+devGrantFundsBtn.addEventListener('click', () => {
+  sound.unlock();
+  progress.bonusFunds = (progress.bonusFunds || 0) + 500;
+  progress.devUnlockAll = true;
+  saveProgress(campaignStorage, progress);
+  sound.playPickup();
+  if (state.phase === 'port') showPort(currentPortTab);
+  showToast('💰 已發放 +$500 測試資金並解鎖全部可玩關卡！', 2.6);
 });
 devConsole.addEventListener('mousedown', (e) => e.stopPropagation());
 devConsole.addEventListener('wheel', (e) => e.stopPropagation());

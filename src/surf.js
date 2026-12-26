@@ -4,7 +4,12 @@ import * as THREE from 'three';
 export function oceanMaterial() {
   return new THREE.ShaderMaterial({
     transparent:true, depthWrite:false, side:THREE.DoubleSide,
-    uniforms:{time:{value:0}},
+    uniforms:{
+      time:{value:0},
+      boatPos:{value:new THREE.Vector2(0,0)},
+      boatYaw:{value:0},
+      boatAlive:{value:1},
+    },
     vertexShader:`
       varying vec3 p, surfaceNormal;
       void main(){
@@ -14,6 +19,9 @@ export function oceanMaterial() {
     fragmentShader:`
       varying vec3 p, surfaceNormal;
       uniform float time;
+      uniform vec2 boatPos;
+      uniform float boatYaw;
+      uniform float boatAlive;
       float hash(vec2 v){
         vec3 q=fract(v.xyx*vec3(.1031,.1030,.0973));
         q+=dot(q,q.yzx+33.33);
@@ -40,14 +48,17 @@ export function oceanMaterial() {
         float glint=pow(max(0.,dot(reflect(-v,n),normalize(vec3(-.42,.52,-.73)))),90.);
         float foam=smoothstep(.39,1.8,p.y+.65*b+.21*c-.52)*(.46+.54*b)
                   +smoothstep(.81,.96,.55*a+.32*b+.13*c);
-        // Fake SDF boat-hull contact foam & pulsing outward ripple (zero extra render pass)
-        vec2 bp=vec2(abs(p.x),abs(p.z+0.35));
+        // Fake SDF boat-hull contact foam & pulsing outward ripple following moving/rotating boat!
+        vec2 rel=p.xz-boatPos;
+        float cs=cos(boatYaw), sn=sin(boatYaw);
+        vec2 localXZ=vec2(rel.x*cs-rel.y*sn, rel.x*sn+rel.y*cs);
+        vec2 bp=vec2(abs(localXZ.x),abs(localXZ.y+0.35));
         vec2 bq=bp-vec2(2.6,4.95);
         float hullDist=length(max(bq,0.))+min(max(bq.x,bq.y),0.);
         float hullEdge=1.-smoothstep(-0.12,0.48+b*0.24,hullDist);
         float hullWave=sin(hullDist*5.2-time*2.6+a*2.2)*0.5+0.5;
         float hullRip=smoothstep(0.62,0.92,hullWave)*(1.-smoothstep(0.0,2.2,hullDist))*smoothstep(-0.15,0.1,hullDist);
-        float boatFoam=clamp(hullEdge*(0.5+0.45*c)+hullRip*0.45,0.,1.);
+        float boatFoam=clamp(hullEdge*(0.5+0.45*c)+hullRip*0.45,0.,1.)*boatAlive;
         vec3 col=mix(vec3(.04,.46,.52),vec3(.02,.18,.34),edge);
         col+=vec3(.34,.48,.52)*sheen+vec3(.72,.76,.74)*foam+vec3(.93,.97,1.)*boatFoam*.85+vec3(1.,.95,.78)*glint*2.3;
         col=mix(col,vec3(.54,.84,.96),smoothstep(45.,150.,d));
